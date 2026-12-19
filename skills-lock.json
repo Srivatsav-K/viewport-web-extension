@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "chrome-extension": {
+      "commit": "e5d716ee487337a59875121469094e8fa0e84fbe",
+      "computedHash": "106b2e01601e35f723241512635ce5c7af009e64ad37f1903d929d215700e955",
+      "skillPath": "skills/chrome-extension/SKILL.md",
+      "source": "samber/cc-skills",
+      "sourceType": "github"
+    },
+    "chrome-extensions": {
+      "commit": "f86bda736bdb4cf7391e097b74adb0c2c8b700d0",
+      "computedHash": "802ef1e0135ebd69e0eec533914754ba8ed0f080af86e55400de6e7fb22e6bae",
+      "skillPath": "skills/chrome-extensions/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
