@@ -16,22 +16,22 @@ page loads, preset editing, and tab-specific popup messages belong to 02–04.
 
 ## Acceptance criteria
 
-- [ ] First use leaves existing zoom untouched. The popup shows Off selected,
+- [x] First use leaves existing zoom untouched. The popup shows Off selected,
       Laptop at 100%, and Monitor at 125%. Store the list and selection
       locally in this Chrome profile. Reopening the popup keeps the selection.
-- [ ] Selecting Monitor immediately sets all eligible tabs in two regular
+- [x] Selecting Monitor immediately sets all eligible tabs in two regular
       windows to 125%, including background tabs and sites with saved zoom.
       Selecting Laptop then sets those same tabs to 100%.
-- [ ] Manually zooming one of two tabs on the same site affects only that tab.
+- [x] Manually zooming one of two tabs on the same site affects only that tab.
       Reselecting the active preset clears temporary zoom across eligible tabs.
-- [ ] Skip Incognito, protected pages, and conflicting zoom controls. A tab
+- [x] Skip Incognito, protected pages, and conflicting zoom controls. A tab
       closing or failing during the operation leaves other tabs free to update.
-- [ ] Off immediately restores only managed tabs, including a manually zoomed
+- [x] Off immediately restores only managed tabs, including a manually zoomed
       tab. This still works after the extension service worker restarts.
       Chrome’s normal zoom controls work while Off.
-- [ ] Add automated checks for switching, reselecting, skipping, and restoring.
+- [x] Add automated checks for switching, reselecting, skipping, and restoring.
       Provide repeatable instructions to load the extension and run the tests.
-- [ ] In an isolated Chrome profile, run scenario 2 with a 110% default,
+- [x] In an isolated Chrome profile, run scenario 2 with a 110% default,
       a site saved at 90%, and a site without a saved value. Check both
       after reopening and verify the latter has no new saved entry. Repeat
       Off during navigation and check both sites for unintended preferences.
@@ -43,3 +43,45 @@ page loads, preset editing, and tab-specific popup messages belong to 02–04.
   (clean `main` before creating `feat/page-zoom-presets`). Approved test
   boundaries: popup interactions and observable browser behavior in
   disposable profiles.
+- Implementation `f34d440`. [Build, load and test instructions](../../../README.md).
+  Playwright MCP was connected but lacked the Viewport worker. Each test
+  launched a disposable persistent profile, verified the worker's manifest,
+  and removed the profile afterward. Node 24.22.1; Playwright 1.66.1.
+- `npx playwright install chromium --no-shell`, `npm run typecheck`, and
+  `npm test` passed (8/8 in Playwright Chromium 161.0.8219.4).
+- `GOOGLE_CHROME=1 npm test -- --output=test-results-google` passed
+  (8/8 in installed Google Chrome 160.0.8195.19). Chrome ran headless
+  with Developer mode enabled at `chrome://extensions`. The native Load
+  unpacked chooser was unavailable to automation; the test launched the
+  unpacked directory with the test flags documented in `tests/zoom.spec.js`.
+- In both browsers, Chrome's Zoom levels list showed only `localhost` at
+  90%; `127.0.0.1` used the 110% default. Native tab zoom was 90/110,
+  125/125 on Monitor, 100/100 on Laptop, then 90/110 on Off and after
+  reopening. The saved list still contained only `localhost` at 90%.
+  Stopping the worker at `chrome://serviceworker-internals/` before Off
+  also restored a 150% temporary zoom, left an unrelated per-tab setting
+  at 175%, and allowed Chrome zoom changes to propagate between normal tabs.
+- `npm test -- -g 'during navigation' --repeat-each=4 --workers=2` and
+  the same with `GOOGLE_CHROME=1` passed 4/4 each. Released a pending
+  navigation from the default host to the saved host during Off: both
+  tabs ended at 90%, reopening the hosts gave 90/110, and no entry changed.
+  Chrome offers no atomic scope check and zoom reset. Navigation between
+  calls remains a race; a brief intermediate zoom may be visible.
+- The real toolbar popup reproduced overlapping Monitor and Off requests
+  leaving tabs in per-tab mode. Serializing selections fixed this in both
+  browsers (`npm test -- -g 'quick switch'`). Other tests drive the popup
+  document as a tab; no current-tab UI is under test. Chrome's tab zoom
+  API simulates manual zoom changes. The close-during-switch check races
+  a real tab close; it cannot guarantee the exact call that sees the close.
+- Review against `4688204`: handled worker storage and lock errors, corrected
+  test terminology, shared ownership cleanup and conflict setup, and checked
+  the toolbar's actual return to Off. Both browsers reproduced an observed
+  conflict followed by another controller's 175% being overwritten with
+  125%. Clearing ownership on conflict preserved 175% across switching and
+  Off. Chrome cannot identify a different controller that takes over without
+  an observable mode or scope change. Added coverage for 150% temporary
+  zoom surviving tab switches and a section link before reselection.
+- Final verification after review: `npm ci`, `npm run typecheck`, `npm test`
+  (9/9 Chromium 161.0.8219.4), and
+  `GOOGLE_CHROME=1 npm test -- --output=test-results-google`
+  (9/9 Google Chrome 160.0.8195.19) passed. No unresolved test failures.

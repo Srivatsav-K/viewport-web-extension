@@ -131,20 +131,46 @@ test('switching sets absolute page zoom across windows and background tabs', asy
   }
 });
 
-test('reselecting clears temporary zoom only in managed tabs on the same site', async ({ context, sites }) => {
-  const worker = await viewport(context);
-  const [first, second] = await openSites(worker, [sites[0], sites[0]]);
-  const [foreign] = await openSites(worker, sites);
+async function setConflictingZoom(worker, id) {
   await worker.evaluate(async id => {
     await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
     await chrome.tabs.setZoom(id, 1.75);
-  }, foreign);
+  }, id);
+}
+
+test('reselecting clears temporary zoom only in managed tabs on the same site', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const firstUrl = sites[0] + 'first';
+  const [first, second] = await openSites(worker, [firstUrl, sites[0]]);
+  const [foreign] = await openSites(worker, sites);
+  await setConflictingZoom(worker, foreign);
   const popup = await openPopup(context, worker);
   await select(popup, 'Monitor');
   await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), first);
   expect(await zoom(worker, first, second, foreign)).toEqual([150, 125, 175]);
+  const firstPage = context.pages().find(page => page.url() === firstUrl);
+  await firstPage.bringToFront();
+  await popup.bringToFront();
+  await firstPage.bringToFront();
+  await firstPage.getByRole('link', { name: 'Section' }).click();
+  await expect(firstPage).toHaveURL(firstUrl + '#section');
+  expect(await zoom(worker, first, second, foreign)).toEqual([150, 125, 175]);
   await select(popup, 'Monitor');
   await expect.poll(() => zoom(worker, first, second, foreign)).toEqual([125, 125, 175]);
+});
+
+test('after a conflict, reselecting and Off leave another controller’s per-tab zoom alone', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [regular, conflict] = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoomSettings(id, { mode: 'disabled' }), conflict);
+  await select(popup, 'Laptop');
+  await setConflictingZoom(worker, conflict);
+  await select(popup, 'Monitor');
+  expect(await zoom(worker, regular, conflict)).toEqual([125, 175]);
+  await select(popup, 'Off');
+  expect(await zoom(worker, regular, conflict)).toEqual([100, 175]);
 });
 
 async function checkSavedZoom(settings) {
@@ -183,14 +209,11 @@ test('Off restores saved site zoom and the Chrome default without adding an entr
   await checkSavedZoom(settings);
 });
 
-test('Off after worker restart restores temporary zoom and leaves other controls alone', async ({ context, sites }) => {
+test('Off after worker restart clears temporary zoom and restores saved site zoom only in managed tabs', async ({ context, sites }) => {
   const { worker, popup, ids } = await setupRestoration(context, sites);
   await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
   const [foreign, normal] = await openSites(worker, sites);
-  await worker.evaluate(async id => {
-    await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
-    await chrome.tabs.setZoom(id, 1.75);
-  }, foreign);
+  await setConflictingZoom(worker, foreign);
   expect(await zoom(worker, ...ids, foreign, normal)).toEqual([150, 100, 175, 110]);
 
   const workers = await context.newPage();
@@ -259,17 +282,16 @@ test('a quick switch to Off from the toolbar finishes after the preceding select
     const [view] = chrome.extension.getViews({ type: 'popup' });
     const buttons = [...view.document.querySelectorAll('button')];
     const monitor = buttons.find(b => b.textContent.includes('Monitor'));
-    let responses = 0;
+    const off = buttons.find(b => b.textContent === 'Off');
     const updates = new MutationObserver(changes => {
-      responses += changes.length;
-      if (responses === 2) {
+      if (changes.some(change => change.oldValue === 'false') && off.ariaPressed === 'true') {
         updates.disconnect();
         resolve();
       }
     });
-    updates.observe(monitor, { attributeFilter: ['aria-pressed'] });
+    updates.observe(off, { attributeFilter: ['aria-pressed'], attributeOldValue: true });
     monitor.click();
-    buttons.find(b => b.textContent === 'Off').click();
+    off.click();
   }));
   await expect.poll(() => zoom(worker, ...ids), { timeout: 2000 }).toEqual([90, 100]);
   await expect.poll(() => worker.evaluate(async ids =>

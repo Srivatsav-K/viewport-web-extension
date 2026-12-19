@@ -1,29 +1,32 @@
 /** @param {number} id */
+function managedTabKey(id) {
+  return `managed:${id}`;
+}
+
+/** @param {number} id */
 export function forgetTab(id) {
-  return chrome.storage.session.remove(`managed:${id}`);
+  return chrome.storage.session.remove(managedTabKey(id));
 }
 
 /** @param {number} id */
 async function managed(id) {
-  const key = `managed:${id}`;
+  const key = managedTabKey(id);
   const saved = await chrome.storage.session.get(key);
+  if (saved[key] !== true) return false;
   const settings = await chrome.tabs.getZoomSettings(id);
-  return saved[key] === true && settings.mode === 'automatic' && settings.scope === 'per-tab';
+  if (settings.mode === 'automatic' && settings.scope === 'per-tab') return true;
+  // A later per-tab setting could belong to another controller.
+  await forgetTab(id);
+  return false;
 }
 
 /** @param {number} id */
 async function restore(id) {
-  if (!await managed(id)) {
-    await forgetTab(id);
-    return { id, status: 'unmanaged' };
-  }
+  if (!await managed(id)) return { id, status: 'unmanaged' };
   // Chrome can save the temporary value on leaving per-tab mode.
   // Zero resets to the current Chrome default while still isolated.
   await chrome.tabs.setZoom(id, 0);
-  if (!await managed(id)) {
-    await forgetTab(id);
-    return { id, status: 'unmanaged' };
-  }
+  if (!await managed(id)) return { id, status: 'unmanaged' };
   await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-origin' });
   await forgetTab(id);
   return { id, status: 'restored' };
@@ -37,9 +40,13 @@ export async function applyToOpenTabs(percent) {
     try {
       if (percent === null) return await restore(id);
       const { mode, scope } = await chrome.tabs.getZoomSettings(id);
-      if (mode === 'automatic' && scope === 'per-origin') {
+      if (mode !== 'automatic') {
+        await forgetTab(id);
+        return { id, status: 'conflict' };
+      }
+      if (scope === 'per-origin') {
         await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
-        await chrome.storage.session.set({ [`managed:${id}`]: true });
+        await chrome.storage.session.set({ [managedTabKey(id)]: true });
       }
       if (!await managed(id)) return { id, status: 'conflict' };
       await chrome.tabs.setZoom(id, percent / 100);
