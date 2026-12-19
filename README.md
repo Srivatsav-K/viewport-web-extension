@@ -64,8 +64,8 @@ Viewport's record of managing it. To recover without refreshing pages:
 3. Choose **Cancel** instead if you want to leave those settings alone.
    You can refresh individual pages to reapply the preset as they load.
 
-Recovery only includes automatic per-tab zoom outside Viewport's control.
-It skips managed tabs, including those with temporary zoom. **Off** restores
+Recovery only includes fully loaded tabs with automatic per-tab zoom outside
+Viewport's control. It skips managed tabs, including those with temporary zoom. **Off** restores
 saved site zoom in recovered tabs.
 
 ## Privacy and permissions

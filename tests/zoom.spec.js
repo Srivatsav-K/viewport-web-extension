@@ -848,6 +848,31 @@ test('recovery after Reload in the extensions manager keeps existing documents',
   await expect(recover).toBeHidden();
 });
 
+test('recovery skips pending navigation and preserves both sites’ saved zoom', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [first, second] = await openSites(worker, sites);
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 0.9), first);
+  await setConflictingZoom(worker, second);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await popup.getByRole('button', { name: 'Recover tabs…' }).click();
+  const confirm = popup.getByRole('button', { name: 'Confirm recovery' });
+  await expect(confirm).toBeVisible();
+  const moving = context.pages().find(page => page.url() === sites[1]);
+  const pending = Promise.withResolvers();
+  await moving.route(sites[0], route => pending.resolve(route));
+  const navigation = moving.goto(sites[0]);
+  const request = await pending.promise;
+  await confirm.click();
+  await expect(popup.getByText('Recovered 0 of 1 tab.')).toBeVisible();
+  expect(await zoom(worker, second)).toEqual([175]);
+  await request.continue();
+  await navigation;
+  await expect.poll(() => zoom(worker, second)).toEqual([125]);
+  await select(popup, 'Off');
+  expect(await zoom(worker, ...await openSites(worker, sites))).toEqual([90, 100]);
+});
+
 test('recovery rechecks scope and skips new conflicts outside the confirmed list', async ({ context, sites }) => {
   const worker = await viewport(context);
   const [changed, later] = await openSites(worker, sites);

@@ -45,12 +45,18 @@ export async function tabStatus(id) {
   return (await inspectTab(id)).status;
 }
 
+/** @param {chrome.tabs.Tab} tab */
+async function recoverableId({ id, incognito, discarded, status }) {
+  // Navigation can reset scope to per-origin. Leave loading tabs to onUpdated.
+  if (id == null || incognito || discarded || status !== 'complete') return;
+  if (await tabStatus(id) === 'recoverable') return id;
+}
+
 export async function recoveryCandidates() {
   const tabs = await chrome.tabs.query({});
-  const ids = await Promise.all(tabs.map(async ({ id, incognito, discarded }) => {
-    if (id == null || incognito || discarded) return;
+  const ids = await Promise.all(tabs.map(async tab => {
     try {
-      if (await tabStatus(id) === 'recoverable') return id;
+      return await recoverableId(tab);
     } catch {
       // A tab can close while the popup is counting candidates.
     }
@@ -67,7 +73,7 @@ export async function recoverTabs(ids, percent) {
   const results = await Promise.all(ids.map(async id => {
     try {
       const tab = await chrome.tabs.get(id);
-      if (tab.incognito || tab.discarded || await tabStatus(id) !== 'recoverable') return false;
+      if (await recoverableId(tab) !== id) return false;
       await chrome.tabs.setZoom(id, percent / 100);
       await rememberTab(id, 'managed');
       return true;
