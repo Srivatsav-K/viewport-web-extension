@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Viewport",
+  "version": "0.1.0",
+  "description": "Switch page zoom across open tabs and return to saved site zoom with Off.",
+  "permissions": ["storage"],
+  "incognito": "not_allowed",
+  "action": { "default_popup": "popup.html" },
+  "background": { "service_worker": "worker.js", "type": "module" }
+}

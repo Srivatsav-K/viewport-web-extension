@@ -36,3 +36,10 @@ page loads, preset editing, and tab-specific popup messages belong to 02–04.
       after reopening and verify the latter has no new saved entry. Repeat
       Off during navigation and check both sites for unintended preferences.
       Record the Chrome version, observed results, and any remaining race.
+
+## Comments
+
+- No blockers. Review baseline: `4688204e971d9e21563480b27465e42fbda559fa`
+  (clean `main` before creating `feat/page-zoom-presets`). Approved test
+  boundaries: popup interactions and observable browser behavior in
+  disposable profiles.

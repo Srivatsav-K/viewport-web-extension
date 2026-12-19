@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "types": ["chrome"],
+    "skipLibCheck": true
+  },
+  "include": ["extension/**/*.js"]
+}
