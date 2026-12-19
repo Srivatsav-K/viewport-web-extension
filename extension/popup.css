@@ -2,9 +2,16 @@
   color-scheme: light dark;
   font: 14px system-ui, sans-serif;
 }
-body { width: 224px; margin: 14px; }
+body { width: 280px; margin: 14px; }
 h1 { font-size: 1rem; margin: 0 0 10px; }
-main { display: grid; gap: 4px; }
+h2 { font-size: 1rem; overflow-wrap: anywhere; }
+#delete { float: right; }
+#delete, #confirm { color: light-dark(#ab2727, #ffaaaa); }
+main:not([hidden]) { display: grid; gap: 4px; }
+main [role="group"] { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+button[aria-pressed] { overflow-wrap: anywhere; }
+label:not([hidden]) { display: grid; gap: 4px; margin-bottom: 10px; }
+input, select { font: inherit; padding: 6px; min-width: 0; }
 button {
   font: inherit;
   color: inherit;
