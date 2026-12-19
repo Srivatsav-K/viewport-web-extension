@@ -39,18 +39,19 @@ const test = base.extend({
   },
 });
 
-async function launch(profile) {
+async function launch(profile, { restore = false } = {}) {
   const chrome = process.env.GOOGLE_CHROME === '1';
   const context = await chromium.launchPersistentContext(profile, {
     channel: chrome ? 'chrome' : 'chromium',
     ignoreDefaultArgs: ['--disable-extensions'],
     args: [
+      ...(restore ? ['--restore-last-session'] : []),
       `--disable-extensions-except=${extension}`,
       chrome ? '--disable-features=DisableDisableExtensionsExceptCommandLineSwitch' : `--load-extension=${extension}`,
     ],
   });
   if (chrome) {
-    const manager = context.pages()[0];
+    const manager = restore ? await context.newPage() : context.pages()[0];
     await manager.goto('chrome://extensions');
     const developerMode = manager.getByRole('switch', { name: 'Developer mode' });
     if (!await developerMode.isChecked()) await developerMode.click();
@@ -210,11 +211,13 @@ test('Off restores saved site zoom and the Chrome default without adding an entr
 });
 
 test('Off after worker restart clears temporary zoom and restores saved site zoom only in managed tabs', async ({ context, sites }) => {
+  // Establish the conflict before selecting a preset: new pages now get it automatically.
+  const observer = await viewport(context);
+  const [foreign, normal] = await openSites(observer, sites);
+  await setConflictingZoom(observer, foreign);
   const { worker, popup, ids } = await setupRestoration(context, sites);
   await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
-  const [foreign, normal] = await openSites(worker, sites);
-  await setConflictingZoom(worker, foreign);
-  expect(await zoom(worker, ...ids, foreign, normal)).toEqual([150, 100, 175, 110]);
+  expect(await zoom(worker, ...ids, foreign, normal)).toEqual([150, 100, 175, 100]);
 
   const workers = await context.newPage();
   await workers.goto('chrome://serviceworker-internals/');
@@ -297,6 +300,355 @@ test('a quick switch to Off from the toolbar finishes after the preceding select
   await expect.poll(() => worker.evaluate(async ids =>
     Promise.all(ids.map(async id => (await chrome.tabs.getZoomSettings(id)).scope)), ids))
     .toEqual(['per-origin', 'per-origin']);
+});
+
+test('new pages in existing and new windows use the active preset before loading finishes', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  const ids = await openSites(worker, sites);
+  await expect.poll(() => zoom(worker, ...ids)).toEqual([125, 125]);
+
+  const page = context.pages().find(page => page.url() === sites[0]);
+  const blocked = Promise.withResolvers();
+  await page.route('**/slow', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<img src="/pending">',
+  }));
+  await page.route('**/pending', route => blocked.resolve(route));
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
+  await page.goto(sites[0] + 'slow', { waitUntil: 'domcontentloaded' });
+  const image = await blocked.promise;
+  await expect.poll(() => zoom(worker, ...ids)).toEqual([125, 125]);
+  await image.abort();
+});
+
+test('temporary zoom survives in-page history and worker restart until a new document loads', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const url = sites[0] + 'first';
+  const [first, second] = await openSites(worker, [url, sites[0]]);
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 0.9), first);
+  const page = context.pages().find(page => page.url() === url);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), first);
+  await page.bringToFront();
+  await popup.bringToFront();
+  await page.bringToFront();
+  await page.getByRole('link', { name: 'Section' }).click();
+  await expect(page).toHaveURL(url + '#section');
+  const workers = await context.newPage();
+  await workers.goto('chrome://serviceworker-internals/');
+  await workers.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(workers.getByText('STOPPED', { exact: true })).toBeVisible();
+  await page.evaluate(() => history.pushState(null, '', '/mail'));
+  await page.goBack();
+  await expect(page).toHaveURL(url + '#section');
+  const next = await context.newPage();
+  await next.goto(sites[1]);
+  await expect(workers.getByText('RUNNING', { exact: true })).toBeVisible();
+  expect(await zoom(popup, first, second)).toEqual([150, 125]);
+
+  await page.reload();
+  await expect.poll(() => zoom(popup, first, second)).toEqual([125, 125]);
+  await popup.evaluate(id => chrome.tabs.setZoom(id, 1.5), first);
+  await page.goto(sites[0] + 'next');
+  await expect.poll(() => zoom(popup, first, second)).toEqual([125, 125]);
+  await select(popup, 'Off');
+  expect(await zoom(popup, first, second)).toEqual([90, 90]);
+  await next.goto('chrome://settings/content/zoomLevels');
+  await checkSavedZoom(next);
+});
+
+test('session restore and new pages follow Monitor and then Off across browser restarts', async ({ context, sites, profile }) => {
+  const worker = await viewport(context);
+  const ids = await openSites(worker, sites);
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 0.9), ids[0]);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await popup.close();
+  await context.close();
+
+  for (const [name, expected] of [['Monitor', [125, 125]], ['Off', [90, 100]]]) {
+    const restarted = await launch(profile, { restore: true });
+    try {
+      const observer = await viewport(restarted);
+      await expect.poll(() => restarted.pages().map(page => page.url())).toEqual(expect.arrayContaining(sites));
+      // Chrome also opens setup tabs. Window focus is unreliable in headless
+      // mode; isolate the restored sites before measuring their native zoom.
+      for (const page of restarted.pages()) {
+        if (!sites.includes(page.url())) await page.close();
+      }
+      const restoredIds = await observer.evaluate(async () =>
+        (await chrome.tabs.query({})).map(tab => tab.id));
+      expect(restoredIds).toHaveLength(2);
+      await expect.poll(async () => (await zoom(observer, ...restoredIds)).sort((a, b) => a - b)).toEqual(expected);
+      const reopened = await openPopup(restarted, observer);
+      await expect(reopened.getByRole('button', { name, pressed: true })).toBeVisible();
+      const fresh = await openSites(observer, sites);
+      await expect.poll(() => zoom(observer, ...fresh)).toEqual(expected);
+      if (name === 'Monitor') {
+        await observer.evaluate(ids => chrome.tabs.remove(ids), fresh);
+        await select(reopened, 'Off');
+        await reopened.close();
+      }
+    } finally {
+      await restarted.close();
+    }
+  }
+});
+
+test('a discarded tab gets the current preset when reloaded', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [id] = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Laptop');
+  const discarded = await worker.evaluate(async id => {
+    const tab = await chrome.tabs.get(id);
+    await chrome.tabs.create({ windowId: tab.windowId });
+    return (await chrome.tabs.discard(id)).id;
+  }, id);
+  await select(popup, 'Monitor');
+  expect(await worker.evaluate(async id => (await chrome.tabs.get(id)).discarded, discarded)).toBe(true);
+  await worker.evaluate(id => chrome.tabs.reload(id), discarded);
+  await expect.poll(() => worker.evaluate(id => chrome.tabs.get(id), discarded))
+    .toMatchObject({ discarded: false, status: 'complete' });
+  await expect.poll(() => zoom(worker, discarded)).toEqual([125]);
+});
+
+test('skipped tabs get the active preset on eligible documents while Incognito stays unchanged', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [settings, conflict] = await openSites(worker, ['chrome://settings/', sites[0]]);
+  await setConflictingZoom(worker, conflict);
+  const popup = await openPopup(context, worker);
+  const privateWindow = await context.browser().newContext({ viewport: null });
+  try {
+    const page = await privateWindow.newPage();
+    await page.goto(sites[0]);
+    const scale = await page.evaluate(() => devicePixelRatio);
+    await select(popup, 'Monitor');
+    expect(await zoom(worker, settings, conflict)).toEqual([100, 175]);
+    await page.goto(sites[1]);
+    await worker.evaluate(async ([settings, conflict, url]) => {
+      await chrome.tabs.update(settings, { url });
+      await chrome.tabs.update(conflict, { url });
+    }, [settings, conflict, sites[1]]);
+    await expect.poll(() => zoom(worker, settings, conflict)).toEqual([125, 125]);
+    expect(await page.evaluate(() => devicePixelRatio)).toBe(scale);
+  } finally {
+    await privateWindow.close();
+  }
+});
+
+test('switching presets during navigation applies the latest selection without saving it', async ({ context, sites }) => {
+  const { worker, settings, popup, ids } = await setupRestoration(context, sites);
+  const moving = context.pages().find(page => page.url() === sites[1]);
+  const destination = sites[0] + 'next';
+  const pending = Promise.withResolvers();
+  await moving.route(destination, route => pending.resolve(route));
+  const navigation = moving.goto(destination);
+  const request = await pending.promise;
+  await select(popup, 'Monitor');
+  await request.continue();
+  await navigation;
+  await expect.poll(() => zoom(worker, ...ids)).toEqual([125, 125]);
+  await select(popup, 'Off');
+  expect(await zoom(worker, ...ids)).toEqual([90, 90]);
+  await checkSavedZoom(settings);
+});
+
+async function savePreset(popup, name, percent) {
+  await popup.getByRole('textbox', { name: 'Name' }).fill(name);
+  await popup.getByRole('combobox').selectOption({ label: 'Custom' });
+  await popup.getByRole('spinbutton').fill(String(percent));
+  await popup.getByRole('button', { name: 'Save' }).click();
+}
+
+test('adding Reading keeps temporary zoom until selection and persists across restarts', async ({ context, sites, profile }) => {
+  const worker = await viewport(context);
+  const ids = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
+  await popup.getByRole('button', { name: 'Add' }).click();
+  await savePreset(popup, '  Reading  ', 115);
+  await expect(popup.getByRole('button', { name: 'Reading · 115%', pressed: false })).toBeVisible();
+  await expect(popup.getByRole('button', { name: 'Monitor', pressed: true })).toBeVisible();
+  expect(await zoom(worker, ...ids)).toEqual([150, 125]);
+  await select(popup, 'Reading');
+  expect(await zoom(worker, ...ids)).toEqual([115, 115]);
+
+  async function checkChoices(page) {
+    for (const name of ['Off', 'Laptop · 100%', 'Monitor · 125%', 'Reading · 115%']) {
+      await expect(page.getByRole('button', { name, exact: true, pressed: name.startsWith('Reading') })).toBeVisible();
+    }
+    await expect(page.getByRole('button', { name: 'Add' })).toBeVisible();
+  }
+  await popup.close();
+  await checkChoices(await openPopup(context, worker));
+  await context.close();
+  const restarted = await launch(profile);
+  try {
+    await checkChoices(await openPopup(restarted, await viewport(restarted)));
+  } finally {
+    await restarted.close();
+  }
+});
+
+test('reject invalid names and custom zoom without changing the saved list, selection or tabs', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const ids = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
+  const add = popup.getByRole('button', { name: 'Add' });
+  await add.click();
+  await savePreset(popup, 'Reading', 115);
+  await add.click();
+  for (const [name, percent, error] of [
+    [' reading ', 125, /already/], ['   ', 125, /enter a name/i],
+    ['Low', 24, /whole/], ['High', 501, /whole/], ['Fraction', 115.5, /whole/],
+  ]) {
+    await savePreset(popup, name, percent);
+    await expect(popup.getByRole('alert')).toHaveText(error);
+    expect(await zoom(worker, ...ids)).toEqual([150, 125]);
+  }
+  await popup.getByRole('button', { name: 'Cancel' }).click();
+  await popup.reload();
+  await expect(popup.getByRole('button', { name: /%$/ })).toHaveText([
+    'Laptop · 100%', 'Monitor · 125%', 'Reading · 115%',
+  ]);
+  await expect(popup.getByRole('button', { name: 'Monitor', pressed: true })).toBeVisible();
+  for (const [name, percent] of [['Small', 25], ['Large', 500], ['Book', 115]]) {
+    await add.click();
+    await savePreset(popup, name, percent);
+    await expect(popup.getByRole('button', { name: `${name} · ${percent}%`, pressed: false })).toBeVisible();
+  }
+  expect(await zoom(worker, ...ids)).toEqual([150, 125]);
+});
+
+test('Chrome’s standard zoom steps include the exact one-third step alongside Custom', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [first] = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await popup.getByRole('button', { name: 'Add' }).click();
+  const steps = popup.getByRole('combobox', { name: 'Page zoom' });
+  await expect(steps.getByRole('option')).toHaveText([
+    '25%', '33%', '50%', '67%', '75%', '80%', '90%', '100%', '110%',
+    '125%', '150%', '175%', '200%', '250%', '300%', '400%', '500%', 'Custom',
+  ]);
+  await steps.selectOption({ label: '33%' });
+  await popup.getByRole('textbox', { name: 'Name' }).fill('Overview');
+  await popup.getByRole('button', { name: 'Save' }).click();
+  await select(popup, 'Overview · 33%');
+  expect(await worker.evaluate(id => chrome.tabs.getZoom(id), first)).toBeCloseTo(1 / 3, 5);
+});
+
+async function editPreset(popup, name) {
+  await popup.getByRole('group', { name, exact: true }).getByRole('button', { name: 'Edit' }).click();
+}
+
+test('renaming the active preset and editing another preserve selection and temporary zoom', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const ids = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await popup.getByRole('button', { name: 'Add' }).click();
+  await savePreset(popup, 'Reading', 115);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
+  await editPreset(popup, 'Monitor');
+  const name = popup.getByRole('textbox', { name: 'Name' });
+  await expect(name).toHaveValue('Monitor');
+  const save = popup.getByRole('button', { name: 'Save' });
+  for (const [invalid, error] of [[' reading ', /already/], ['  ', /enter a name/i]]) {
+    await name.fill(invalid);
+    await save.click();
+    await expect(popup.getByRole('alert')).toHaveText(error);
+  }
+  await name.fill('  Desk  ');
+  await save.click();
+  const active = popup.getByRole('button', { name: 'Desk · 125%', pressed: true });
+  await expect(active).toBeVisible();
+  expect(await zoom(worker, ...ids)).toEqual([150, 125]);
+  await editPreset(popup, 'Laptop');
+  await savePreset(popup, 'Travel', 115);
+  await expect(popup.getByRole('button', { name: 'Travel · 115%', pressed: false })).toBeVisible();
+  await popup.reload();
+  await expect(active).toBeVisible();
+  await expect(popup.getByRole('button', { name: /%$/ })).toHaveText([
+    'Travel · 115%', 'Desk · 125%', 'Reading · 115%',
+  ]);
+  expect(await zoom(worker, ...ids)).toEqual([150, 125]);
+});
+
+test('only saving a different active percentage clears temporary zoom across windows', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const ids = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
+  await editPreset(popup, 'Monitor');
+  await savePreset(popup, 'Monitor', 115.5);
+  await expect(popup.getByRole('alert')).toHaveText(/whole/);
+  expect(await zoom(worker, ...ids)).toEqual([150, 125]);
+  await savePreset(popup, 'Monitor', 115);
+  await expect(popup.getByRole('button', { name: 'Monitor · 115%', pressed: true })).toBeVisible();
+  expect(await zoom(worker, ...ids)).toEqual([115, 115]);
+});
+
+async function requestDeletion(popup, name) {
+  await editPreset(popup, name);
+  await popup.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(popup.getByText(`Delete “${name}”?`, { exact: true })).toBeVisible();
+}
+
+test('deleting an inactive preset requires confirmation and preserves temporary zoom', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const ids = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
+  await requestDeletion(popup, 'Laptop');
+  await popup.getByRole('button', { name: 'Cancel' }).click();
+  await expect(popup.getByRole('button', { name: 'Laptop · 100%' })).toBeVisible();
+  await requestDeletion(popup, 'Laptop');
+  await popup.getByRole('button', { name: 'Confirm deletion' }).click();
+  await expect(popup.getByRole('button', { name: 'Monitor', pressed: true })).toBeVisible();
+  await popup.reload();
+  await expect(popup.getByRole('button', { name: /%$/ })).toHaveText(['Monitor · 125%']);
+  expect(await zoom(worker, ...ids)).toEqual([150, 125]);
+});
+
+test('confirming active deletion restores saved site zoom and an empty list stays Off after restart', async ({ context, sites, profile }) => {
+  const { worker, settings, popup, ids } = await setupRestoration(context, sites);
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), ids[0]);
+  await requestDeletion(popup, 'Laptop');
+  await expect(popup.getByText(/Off.*restore.*saved site zoom/i)).toBeVisible();
+  await popup.getByRole('button', { name: 'Cancel' }).click();
+  await expect(popup.getByRole('button', { name: 'Laptop', pressed: true })).toBeVisible();
+  expect(await zoom(worker, ...ids)).toEqual([150, 100]);
+  await requestDeletion(popup, 'Laptop');
+  const confirm = popup.getByRole('button', { name: 'Confirm deletion' });
+  await confirm.click();
+  await expect(popup.getByRole('button', { name: 'Off', pressed: true })).toBeVisible();
+  await expect(popup.getByRole('button', { name: /%$/ })).toHaveText(['Monitor · 125%']);
+  expect(await zoom(worker, ...ids)).toEqual([90, 110]);
+  await checkSavedZoom(settings);
+  await requestDeletion(popup, 'Monitor');
+  await confirm.click();
+  async function checkEmpty(page) {
+    await expect(page.getByRole('button', { name: 'Off', pressed: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /%$/ })).toHaveCount(0);
+  }
+  await checkEmpty(popup);
+  await context.close();
+  const restarted = await launch(profile);
+  try {
+    await checkEmpty(await openPopup(restarted, await viewport(restarted)));
+  } finally {
+    await restarted.close();
+  }
 });
 
 // Use an inactive extension page to interact with the toolbar's own document.

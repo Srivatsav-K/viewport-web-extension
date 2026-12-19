@@ -23,13 +23,26 @@ async function savedStatus(id) {
   return saved[key];
 }
 
+/**
+ * @param {number} id
+ * @returns {Promise<{
+ *   status: 'managed' | 'blocked' | 'conflict' | 'available',
+ *   settings: chrome.tabs.ZoomSettings,
+ * }>}
+ */
+async function inspectTab(id) {
+  const saved = await savedStatus(id);
+  const settings = await chrome.tabs.getZoomSettings(id);
+  if (settings.mode !== 'automatic') return { status: 'conflict', settings };
+  if (settings.scope === 'per-tab') {
+    return { status: saved === 'managed' ? 'managed' : 'conflict', settings };
+  }
+  return { status: saved === 'blocked' ? 'blocked' : 'available', settings };
+}
+
 /** @param {number} id */
 export async function tabStatus(id) {
-  const saved = await savedStatus(id);
-  const { mode, scope } = await chrome.tabs.getZoomSettings(id);
-  if (mode !== 'automatic') return 'conflict';
-  if (scope === 'per-tab') return saved === 'managed' ? 'managed' : 'conflict';
-  return saved === 'blocked' ? 'blocked' : 'available';
+  return (await inspectTab(id)).status;
 }
 
 /** @param {number} id */
@@ -57,33 +70,49 @@ async function restore(id) {
 /** @param {number | null} percent */
 export async function applyToOpenTabs(percent) {
   const tabs = await chrome.tabs.query({});
-  return Promise.all(tabs.map(async ({ id, incognito, discarded }) => {
-    if (id == null || incognito || discarded) return { id, status: 'skipped' };
-    try {
-      if (percent === null) return await restore(id);
-      const status = await tabStatus(id);
-      if (status === 'conflict') {
-        await forgetTab(id);
-        return { id, status: 'conflict' };
-      }
-      if (status !== 'managed') {
-        try {
-          await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
-        } catch (error) {
-          // Protected pages report ordinary zoom settings. Remember a denial
-          // until the next attempt so opening the popup never probes with a write.
-          if (error instanceof Error && /cannot access|cannot be scripted/i.test(error.message)) {
-            await rememberTab(id, 'blocked');
-          }
-          return { id, status: 'unavailable' };
-        }
-        await rememberTab(id, 'managed');
-      }
-      if (!await managed(id)) return { id, status: 'conflict' };
-      await chrome.tabs.setZoom(id, percent / 100);
-      return { id, status: 'applied' };
-    } catch {
-      return { id, status: 'unavailable' };
+  return Promise.all(tabs.map(tab => applyToTab(tab, percent)));
+}
+
+/**
+ * @param {chrome.tabs.Tab} tab
+ * @param {number | null} percent
+ * @param {'selection' | 'load'} trigger
+ */
+export async function applyToTab({ id, incognito, discarded }, percent, trigger = 'selection') {
+  if (id == null || incognito || discarded) return { id, status: 'skipped' };
+  try {
+    if (percent === null) return await restore(id);
+    const { status, settings } = await inspectTab(id);
+    if (settings.mode !== 'automatic') {
+      await forgetTab(id);
+      return { id, status: 'conflict' };
     }
-  }));
+    if (trigger === 'load' && settings.scope !== 'per-origin') {
+      // Chrome resets per-tab scope on a new document. Section links and
+      // history changes can also signal loading but keep that scope.
+      return { id, status: 'skipped' };
+    }
+    if (status === 'conflict') {
+      await forgetTab(id);
+      return { id, status: 'conflict' };
+    }
+    if (status !== 'managed') {
+      try {
+        await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
+      } catch (error) {
+        // Protected pages report ordinary zoom settings. Remember a denial
+        // until the next attempt so opening the popup never probes with a write.
+        if (error instanceof Error && /cannot access|cannot be scripted/i.test(error.message)) {
+          await rememberTab(id, 'blocked');
+        }
+        return { id, status: 'unavailable' };
+      }
+      await rememberTab(id, 'managed');
+    }
+    if (!await managed(id)) return { id, status: 'conflict' };
+    await chrome.tabs.setZoom(id, percent / 100);
+    return { id, status: 'applied' };
+  } catch {
+    return { id, status: 'unavailable' };
+  }
 }

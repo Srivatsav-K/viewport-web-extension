@@ -1,9 +1,15 @@
 # Viewport
 
-Viewport switches page zoom across already open, eligible tabs in regular
-Chrome windows. Open the toolbar popup and select **Monitor · 125%** or
-**Laptop · 100%**. Select the active preset again to clear temporary zoom.
-**Off** returns managed tabs to Chrome's saved site zoom.
+Open Viewport from the Chrome toolbar and select **Monitor · 125%** or
+**Laptop · 100%**. The active preset applies to eligible tabs across regular
+windows, including new and restored pages. Discarded tabs get the current
+preset when they load. **Off** returns managed tabs to Chrome's saved site
+zoom. Chrome remembers your selection, including Off, across restarts.
+
+Use Chrome's zoom controls for a temporary change in one tab. It lasts through
+tab switches, section links and other changes within the document. Reloading
+or opening a different document reapplies the active preset. Select the
+active preset again to clear temporary zoom in all managed tabs.
 
 ## Load locally
 
@@ -21,9 +27,9 @@ or dependency installation is needed to load it.
 Only `storage` is requested. Presets and selection stay in local storage for
 this Chrome profile. Session storage holds tab IDs across service worker
 restarts. Viewport uses Chrome's native zoom controls without reading page
-contents or URLs. Chrome rejects changes to protected pages. Automatic
-application on new documents, preset editing, and current-tab messages are
-outside ticket 01.
+contents or URLs. Viewport skips Incognito, protected pages and tabs with
+conflicting zoom controls. A regular tab can become eligible again when it
+loads another page.
 
 ## Verify
 
@@ -38,16 +44,17 @@ npm test
 
 `npm run typecheck` checks the extension JavaScript. `npm test` runs
 Playwright's bundled Chromium with a fresh temporary profile per test. The
-restart check reopens that same profile. A local HTTP server serves two
+session restore check reopens that same profile with `--restore-last-session`,
+first with Monitor selected and then with Off. A local HTTP server serves two
 distinct hosts (`localhost` and `127.0.0.1`). The tests verify the service
 worker, use the popup document for global selections and the real toolbar
 popup for rapid switching, and check tab zoom and Chrome's Zoom levels list
 independently.
 
-To repeat the restoration checks with installed Google Chrome:
+To repeat the restoration and browsing checks with installed Google Chrome:
 
 ```sh
-GOOGLE_CHROME=1 npm test -- -g 'Off restores|during navigation'
+GOOGLE_CHROME=1 npm test -- --output=test-results-google
 ```
 
 This runs headless with a disposable profile. It uses a version-dependent

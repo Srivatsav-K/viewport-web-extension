@@ -10,6 +10,20 @@
     <h1>Page zoom</h1>
     <div role="status"></div>
     <main></main>
+    <form hidden novalidate>
+      <label>Name <input id="name" autocomplete="off"></label>
+      <label>Page zoom <select></select></label>
+      <label id="custom" hidden>Custom (%) <input id="percent" type="number" min="25" max="500"></label>
+      <button>Save</button>
+      <button type="button" class="cancel">Cancel</button>
+      <button type="button" id="delete">Delete</button>
+    </form>
+    <section id="confirmation" hidden>
+      <h2></h2>
+      <p>This switches Viewport Off and restores saved site zoom in managed tabs.</p>
+      <button class="cancel">Cancel</button>
+      <button id="confirm">Confirm deletion</button>
+    </section>
     <div role="alert"></div>
   </body>
 </html>

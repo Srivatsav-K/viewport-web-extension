@@ -1,5 +1,18 @@
-import { selection } from './presets.js';
-import { applyToOpenTabs, forgetTab } from './zoom.js';
+import { selection, zoomSteps } from './presets.js';
+import { applyToOpenTabs, applyToTab, forgetTab } from './zoom.js';
+
+chrome.tabs.onUpdated.addListener(async (_id, change, tab) => {
+  if (change.status !== 'loading') return;
+  try {
+    await navigator.locks.request('selection', async () => {
+      const { presets, active } = await selection();
+      const preset = presets.find(item => item.id === active);
+      if (preset) await applyToTab(tab, preset.percent, 'load');
+    });
+  } catch (error) {
+    console.error('Could not apply preset on page load', error);
+  }
+});
 
 chrome.runtime.onInstalled.addListener(async () => {
   try {
@@ -26,13 +39,54 @@ async function select(id) {
   return { active: id, outcomes: await applyToOpenTabs(preset?.percent ?? null) };
 }
 
+/** @param {{ id: string | null, name: string, percent: number, custom: boolean }} input */
+async function save({ id, name, percent, custom }) {
+  const state = await selection();
+  name = name.trim();
+  if (!name) return { invalid: 'Enter a name.' };
+  if (state.presets.some(item => item.id !== id && item.name.toLowerCase() === name.toLowerCase())) {
+    return { invalid: 'That name is already in use.' };
+  }
+  if (custom ? !Number.isInteger(percent) || percent < 25 || percent > 500 : !zoomSteps.includes(percent)) {
+    return { invalid: 'Enter a whole percentage from 25 to 500.' };
+  }
+  let reapply = false;
+  if (id === null) {
+    state.presets.push({ id: crypto.randomUUID(), name, percent });
+  } else {
+    const index = state.presets.findIndex(item => item.id === id);
+    if (index < 0) throw new Error('Unknown preset');
+    reapply = state.active === id && state.presets[index].percent !== percent;
+    state.presets[index] = { id, name, percent };
+  }
+  await chrome.storage.local.set(state);
+  if (reapply) await applyToOpenTabs(percent);
+  return state;
+}
+
+/** @param {{ id: string, restore: boolean }} input */
+async function remove({ id, restore }) {
+  const state = await selection();
+  // Never turn Off without showing the restoration warning first.
+  if ((state.active === id) !== restore) throw new Error('Selection changed');
+  state.presets = state.presets.filter(item => item.id !== id);
+  if (restore) state.active = null;
+  await chrome.storage.local.set(state);
+  if (restore) await applyToOpenTabs(null);
+  return state;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || message?.type !== 'select') return;
+  if (sender.id !== chrome.runtime.id || !['select', 'save', 'delete'].includes(message?.type)) return;
 
   void (async () => {
     try {
       // A later Off must see every tab claimed by the preceding selection.
-      respond(await navigator.locks.request('selection', () => select(message.id)));
+      respond(await navigator.locks.request('selection', async () => {
+        if (message.type === 'select') return select(message.id);
+        if (message.type === 'delete') return remove(message);
+        return save(message);
+      }));
     } catch {
       respond({ error: true });
     }
