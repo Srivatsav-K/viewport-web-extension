@@ -84,3 +84,13 @@ browses. Preset editing and popup feedback are covered separately.
   workers. All browser checks used fresh disposable profiles and
   `TMPDIR="$PWD/node_modules"`; Chrome ran headless with the test flags above.
   No unresolved failures for this ticket.
+- Final review from `24e0efd`: the worker now marks startup complete after
+  reading the selection and finishing the restored-tab pass. Off completes
+  without changing tabs. Conflicts use one check before the load guard;
+  ownership is still rechecked before zoom changes and restoration.
+  `npm run typecheck` passed. With `TMPDIR="$PWD/node_modules"` and disposable
+  profiles, `npm test -- --reporter=line` passed 28/28 on Playwright Chromium
+  161.0.8219.4 and `GOOGLE_CHROME=1 npm test -- --output=test-results-google --reporter=line`
+  passed 28/28 on headless Google Chrome 160.0.8195.19. Both included
+  session restore, worker restart, conflicting controls and Off during
+  navigation. Startup storage or query failures were not injected.

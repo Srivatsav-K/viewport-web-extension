@@ -78,3 +78,19 @@ and 6. Use existing open tabs, the example presets, and the outcomes from
   Playwright Chromium 161.0.8219.4 and
   `TMPDIR="$PWD/node_modules" GOOGLE_CHROME=1 npm test -- --output=test-results-google`
   in Google Chrome 160.0.8195.19.
+- Review fix on `viewport-review-fixes` from integration tip `24e0efd`:
+  `feedback.js` now compares the rounded observed tab percentage with the
+  rounded active preset target, so matching Chrome 33% and 67% steps no
+  longer show a false `This tab · 33%` or `This tab · 67%` difference while
+  mismatched zoom still shows its value. Added real-toolbar popup checks for
+  matching 33% and 67% and a 150% mismatch; verified failing before the fix
+  and passing after it (Node 24.22.1, Playwright 1.66.1).
+  `npm run typecheck` passed. `TMPDIR="$PWD/node_modules" npm test -- --reporter=line`
+  passed 28/28 in Playwright Chromium 161.0.8219.4;
+  `TMPDIR="$PWD/node_modules" GOOGLE_CHROME=1 npm test -- --output=test-results-google --reporter=line`
+  passed 28/28 in Google Chrome 160.0.8195.19. Chrome ran headless with
+  Developer mode and the unpacked extension test flags; the native Load
+  unpacked chooser was not exercised. Runs used fresh disposable profiles and
+  no private-state assertions. The new toolbar check repeated three times
+  with two workers passed 6/6 in each browser alongside the custom preset
+  restore check. No unresolved failures.

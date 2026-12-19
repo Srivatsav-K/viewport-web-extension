@@ -495,6 +495,45 @@ test('adding Reading keeps temporary zoom until selection and persists across re
   }
 });
 
+test('custom Reading preset stays selected and applies to restored and new pages after session restore', async ({ context, sites, profile }) => {
+  const worker = await viewport(context);
+  const ids = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await popup.getByRole('button', { name: 'Add' }).click();
+  await savePreset(popup, 'Reading', 115);
+  await expect(popup.getByRole('button', { name: 'Reading · 115%', pressed: false })).toBeVisible();
+  await select(popup, 'Reading · 115%');
+  expect(await zoom(worker, ...ids)).toEqual([115, 115]);
+
+  const navigatedUrl = sites[0] + 'next';
+  const page = context.pages().find(page => page.url() === sites[0]);
+  await page.goto(navigatedUrl);
+  await expect.poll(() => zoom(worker, ...ids)).toEqual([115, 115]);
+  await popup.close();
+  await context.close();
+
+  const restarted = await launch(profile, { restore: true });
+  try {
+    const observer = await viewport(restarted);
+    const restoredUrls = [navigatedUrl, sites[1]];
+    await expect.poll(() => restarted.pages().map(page => page.url()))
+      .toEqual(expect.arrayContaining(restoredUrls));
+    for (const page of restarted.pages()) {
+      if (!restoredUrls.includes(page.url())) await page.close();
+    }
+    const restoredIds = await observer.evaluate(async () =>
+      (await chrome.tabs.query({})).map(tab => tab.id));
+    expect(restoredIds).toHaveLength(2);
+    await expect.poll(() => zoom(observer, ...restoredIds)).toEqual([115, 115]);
+    const reopened = await openPopup(restarted, observer);
+    await expect(reopened.getByRole('button', { name: 'Reading · 115%', pressed: true })).toBeVisible();
+    const fresh = await openSites(observer, sites);
+    await expect.poll(() => zoom(observer, ...fresh)).toEqual([115, 115]);
+  } finally {
+    await restarted.close();
+  }
+});
+
 test('reject invalid names and custom zoom without changing the saved list, selection or tabs', async ({ context, sites }) => {
   const worker = await viewport(context);
   const ids = await openSites(worker, sites);
@@ -728,6 +767,34 @@ test('toolbar clears temporary zoom feedback on reselection and Off', async ({ c
   await popup.close();
   await popup.open(page);
   await popup.expectSelection('Off');
+});
+
+test('toolbar treats matching standard 33% and 67% tabs as matching but still reports differences', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const creator = await openPopup(context, worker);
+  for (const [name, label] of [['Third', '33%'], ['Two-thirds', '67%']]) {
+    await creator.getByRole('button', { name: 'Add' }).click();
+    await creator.getByRole('textbox', { name: 'Name' }).fill(name);
+    await creator.getByRole('combobox').selectOption({ label });
+    await creator.getByRole('button', { name: 'Save' }).click();
+    await expect(creator.getByRole('button', { name: `${name} · ${label}`, pressed: false })).toBeVisible();
+  }
+  await creator.close();
+
+  const popup = await toolbar(context, worker);
+  const page = await context.newPage();
+  await page.goto(sites[0]);
+  await popup.open(page);
+  await popup.select('Third · 33%');
+  await popup.expectSelection('Third · 33%');
+  expect(await worker.evaluate(() => chrome.tabs.getZoom())).toBeCloseTo(1 / 3, 5);
+  await popup.select('Two-thirds · 67%');
+  await popup.expectSelection('Two-thirds · 67%');
+  expect(await worker.evaluate(() => chrome.tabs.getZoom())).toBeCloseTo(2 / 3, 5);
+  await popup.close();
+  await worker.evaluate(() => chrome.tabs.setZoom(1.5));
+  await popup.open(page);
+  await popup.expectSelection('Two-thirds · 67%', 'This tab · 150%');
 });
 
 async function checkSkippedTab({ worker, popup, page, ids, percent, monitor, laptop }) {

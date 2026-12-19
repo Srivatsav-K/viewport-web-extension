@@ -23,12 +23,13 @@ async function reconcileOnStartup() {
   await navigator.locks.request('selection', async () => {
     const { started } = await chrome.storage.session.get('started');
     if (started) return;
-    await chrome.storage.session.set({ started: true });
     const { presets, active } = await selection();
     const preset = presets.find(item => item.id === active);
-    if (!preset) return;
-    const tabs = await chrome.tabs.query({});
-    await Promise.all(tabs.map(tab => applyToTab(tab, preset.percent, 'load')));
+    if (preset) {
+      const tabs = await chrome.tabs.query({});
+      await Promise.all(tabs.map(tab => applyToTab(tab, preset.percent, 'load')));
+    }
+    await chrome.storage.session.set({ started: true });
   });
 }
 

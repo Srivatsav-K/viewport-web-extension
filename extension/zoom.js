@@ -83,7 +83,7 @@ export async function applyToTab({ id, incognito, discarded }, percent, trigger 
   try {
     if (percent === null) return await restore(id);
     const { status, settings } = await inspectTab(id);
-    if (settings.mode !== 'automatic') {
+    if (status === 'conflict') {
       await forgetTab(id);
       return { id, status: 'conflict' };
     }
@@ -91,10 +91,6 @@ export async function applyToTab({ id, incognito, discarded }, percent, trigger 
       // Chrome resets per-tab scope on a new document. Section links and
       // history changes can also signal loading but keep that scope.
       return { id, status: 'skipped' };
-    }
-    if (status === 'conflict') {
-      await forgetTab(id);
-      return { id, status: 'conflict' };
     }
     if (status !== 'managed') {
       try {

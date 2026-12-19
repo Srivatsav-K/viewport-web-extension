@@ -8,7 +8,7 @@ export async function tabFeedback(target) {
     if (tab?.id == null) return '';
     const status = await tabStatus(tab.id);
     const percent = Math.round(100 * await chrome.tabs.getZoom(tab.id));
-    const lines = percent === target ? [] : [`This tab · ${percent}%`];
+    const lines = percent === Math.round(target) ? [] : [`This tab · ${percent}%`];
     if (status === 'conflict') {
       lines.push('This tab has conflicting zoom settings.');
     } else if (status === 'blocked') {
