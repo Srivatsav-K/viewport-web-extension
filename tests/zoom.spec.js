@@ -378,39 +378,36 @@ test('toolbar clears temporary zoom feedback on reselection and Off', async ({ c
   await popup.expectSelection('Off');
 });
 
+async function checkSkippedTab({ worker, popup, page, ids, percent, monitor, laptop }) {
+  await popup.open(page);
+  await popup.select('Monitor · 125%');
+  await popup.expectSelection('Monitor · 125%', monitor);
+  expect(await zoom(worker, ...ids)).toEqual([125, percent]);
+  await popup.close();
+  await popup.open(page);
+  await popup.expectSelection('Monitor · 125%', monitor);
+  await popup.select('Laptop · 100%');
+  await popup.expectSelection('Laptop · 100%', laptop);
+  expect(await zoom(worker, ...ids)).toEqual([100, percent]);
+}
+
 test('toolbar explains conflicting zoom settings and still switches other tabs', async ({ context, sites }) => {
   const worker = await viewport(context);
   const popup = await toolbar(context, worker);
-  const [eligible, conflict] = await openSites(worker, sites);
+  const ids = await openSites(worker, sites);
   const page = context.pages().find(page => page.url() === sites[1]);
-  await setConflictingZoom(worker, conflict);
-  const reason = 'This tab has conflicting zoom settings.';
-  await popup.open(page);
-  await popup.select('Monitor · 125%');
-  await popup.expectSelection('Monitor · 125%', reason);
-  expect(await zoom(worker, eligible, conflict)).toEqual([125, 175]);
-  await popup.close();
-  await popup.open(page);
-  await popup.expectSelection('Monitor · 125%', reason);
-  await popup.select('Laptop · 100%');
-  await popup.expectSelection('Laptop · 100%', reason);
-  expect(await zoom(worker, eligible, conflict)).toEqual([100, 175]);
+  await setConflictingZoom(worker, ids[1]);
+  const reason = 'This tab · 175%\nThis tab has conflicting zoom settings.';
+  await checkSkippedTab({ worker, popup, page, ids, percent: 175, monitor: reason, laptop: reason });
 });
 
 test('toolbar explains Chrome’s zoom restriction on Settings and still switches other tabs', async ({ context, sites }) => {
   const worker = await viewport(context);
   const popup = await toolbar(context, worker);
-  const [eligible, protectedTab] = await openSites(worker, [sites[0], 'chrome://settings/']);
-  const settings = context.pages().find(page => page.url() === 'chrome://settings/');
+  const ids = await openSites(worker, [sites[0], 'chrome://settings/']);
+  const page = context.pages().find(page => page.url() === 'chrome://settings/');
   const reason = 'Chrome blocks zoom changes on this page.';
-  await popup.open(settings);
-  await popup.select('Monitor · 125%');
-  await popup.expectSelection('Monitor · 125%', reason);
-  expect(await zoom(worker, eligible, protectedTab)).toEqual([125, 100]);
-  await popup.close();
-  await popup.open(settings);
-  await popup.expectSelection('Monitor · 125%', reason);
-  await popup.select('Laptop · 100%');
-  await popup.expectSelection('Laptop · 100%', reason);
-  expect(await zoom(worker, eligible, protectedTab)).toEqual([100, 100]);
+  await checkSkippedTab({
+    worker, popup, page, ids, percent: 100, monitor: `This tab · 100%\n${reason}`, laptop: reason,
+  });
 });

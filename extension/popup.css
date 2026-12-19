@@ -4,7 +4,7 @@
 }
 body { width: 224px; margin: 14px; }
 h1 { font-size: 1rem; margin: 0 0 10px; }
-[role="status"]:not(:empty) { margin-bottom: 10px; }
+[role="status"]:not(:empty) { margin-bottom: 10px; white-space: pre-line; }
 main { display: grid; gap: 4px; }
 button {
   font: inherit;
