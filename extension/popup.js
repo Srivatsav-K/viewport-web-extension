@@ -1,20 +1,59 @@
-import { selection } from './presets.js';
+import { selection, zoomSteps } from './presets.js';
 
-const main = document.querySelector('main');
+const main = /** @type {HTMLElement} */ (document.querySelector('main'));
 const alert = document.querySelector('[role="alert"]');
+const form = /** @type {HTMLFormElement} */ (document.querySelector('form'));
+const presetName = /** @type {HTMLInputElement} */ (document.querySelector('#name'));
+const percent = /** @type {HTMLInputElement} */ (document.querySelector('#percent'));
+const steps = /** @type {HTMLSelectElement} */ (document.querySelector('select'));
+const custom = /** @type {HTMLElement} */ (document.querySelector('#custom'));
+const remove = /** @type {HTMLButtonElement} */ (document.querySelector('#delete'));
+const confirmation = /** @type {HTMLElement} */ (document.querySelector('#confirmation'));
+const prompt = /** @type {HTMLElement} */ (confirmation.querySelector('h2'));
+const warning = /** @type {HTMLElement} */ (confirmation.querySelector('p'));
 
-try {
-  const { presets, active } = await selection();
-  const choices = presets.map(({ id, name, percent }) => ({ id, label: `${name} · ${percent}%` }));
-  for (const { id, label } of [{ id: null, label: 'Off' }, ...choices]) {
+for (const step of zoomSteps) {
+  steps.add(new Option(`${Math.round(step)}%`, String(step), step === 100));
+}
+steps.add(new Option('Custom', 'custom'));
+steps.addEventListener('change', () => {
+  custom.hidden = steps.value !== 'custom';
+  if (!custom.hidden) percent.focus();
+});
+
+/** @type {string | null} */
+let editing = null;
+
+/** @param {import('./presets.js').Preset} [preset] */
+function edit(preset) {
+  editing = preset?.id ?? null;
+  remove.hidden = !preset;
+  prompt.textContent = preset ? `Delete “${preset.name}”?` : '';
+  main.hidden = true;
+  form.hidden = false;
+  presetName.value = preset?.name ?? '';
+  const value = preset?.percent ?? 100;
+  custom.hidden = zoomSteps.includes(value);
+  steps.value = custom.hidden ? String(value) : 'custom';
+  percent.value = custom.hidden ? '' : String(value);
+  if (alert) alert.textContent = '';
+  presetName.focus();
+}
+
+/** @param {import('./presets.js').Selection} state */
+function render({ presets, active }) {
+  main.replaceChildren();
+  showChoices();
+  for (const preset of [null, ...presets]) {
+    const id = preset?.id ?? null;
     const button = document.createElement('button');
-    button.textContent = label;
+    button.textContent = preset ? `${preset.name} · ${Math.round(preset.percent)}%` : 'Off';
     button.ariaPressed = String(id === active);
     button.addEventListener('click', async () => {
       try {
         const result = await chrome.runtime.sendMessage({ type: 'select', id });
         if (result.error) throw new Error();
-        for (const choice of document.querySelectorAll('button')) {
+        for (const choice of main.querySelectorAll('button[aria-pressed]')) {
           choice.ariaPressed = String(choice === button);
         }
         if (alert) alert.textContent = '';
@@ -22,8 +61,83 @@ try {
         if (alert) alert.textContent = 'Could not switch presets. Try again.';
       }
     });
-    main?.append(button);
+    if (!preset) {
+      main.append(button);
+      continue;
+    }
+    const row = document.createElement('div');
+    row.role = 'group';
+    row.ariaLabel = preset.name;
+    const change = document.createElement('button');
+    change.textContent = 'Edit';
+    change.addEventListener('click', () => {
+      warning.hidden = button.ariaPressed !== 'true';
+      edit(preset);
+    });
+    row.append(button, change);
+    main.append(row);
   }
+  const add = document.createElement('button');
+  add.textContent = 'Add';
+  add.addEventListener('click', () => edit());
+  main.append(add);
+}
+
+function showChoices() {
+  confirmation.hidden = true;
+  form.hidden = true;
+  main.hidden = false;
+  if (alert) alert.textContent = '';
+}
+
+for (const cancel of document.querySelectorAll('.cancel')) {
+  cancel.addEventListener('click', showChoices);
+}
+
+remove.addEventListener('click', () => {
+  if (alert) alert.textContent = '';
+  form.hidden = true;
+  confirmation.hidden = false;
+  confirmation.querySelector('button')?.focus();
+});
+
+document.querySelector('#confirm')?.addEventListener('click', async () => {
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: 'delete', id: editing, restore: !warning.hidden,
+    });
+    if (result.error) throw new Error();
+    render(result);
+  } catch {
+    if (alert) alert.textContent = 'Could not delete preset. Reopen Viewport to try again.';
+  }
+});
+
+form.addEventListener('input', () => {
+  if (alert) alert.textContent = '';
+});
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: 'save', id: editing, name: presetName.value,
+      percent: custom.hidden ? Number(steps.value) : percent.valueAsNumber,
+      custom: !custom.hidden,
+    });
+    if (result.invalid) {
+      if (alert) alert.textContent = result.invalid;
+      return;
+    }
+    if (result.error) throw new Error();
+    render(result);
+  } catch {
+    if (alert) alert.textContent = 'Could not save preset. Try again.';
+  }
+});
+
+try {
+  render(await selection());
 } catch {
   if (alert) alert.textContent = 'Could not load presets. Reopen Viewport to try again.';
 }
