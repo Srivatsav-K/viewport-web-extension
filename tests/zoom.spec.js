@@ -810,13 +810,92 @@ async function checkSkippedTab({ worker, popup, page, ids, percent, monitor, lap
   expect(await zoom(worker, ...ids)).toEqual([100, percent]);
 }
 
+test('recovery after Reload in the extensions manager keeps existing documents', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const manager = context.pages()[0];
+  await manager.goto('chrome://extensions');
+  const developer = manager.getByRole('switch', { name: 'Developer mode' });
+  if (!await developer.isChecked()) await developer.click();
+  const ids = await openSites(worker, sites);
+  const pages = context.pages().filter(page => sites.includes(page.url()));
+  expect(pages).toHaveLength(2);
+  for (const page of pages) await page.evaluate(() => document.body.append('Unsaved draft'));
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 0.9), ids[0]);
+  const before = await openPopup(context, worker);
+  const url = before.url();
+  await select(before, 'Laptop');
+  await before.close();
+  await manager.bringToFront();
+  await manager.locator('extensions-item').filter({ hasText: 'Viewport' })
+    .locator('#dev-reload-button').click({ timeout: 3000 });
+  await expect(manager.getByText(/Reloaded|Extension reloaded/i).first()).toBeVisible({ timeout: 3000 });
+  const popup = await context.newPage();
+  await popup.goto(url);
+  await select(popup, 'Monitor');
+  // The original worker was destroyed by Reload. Read zoom from the new popup.
+  const recover = popup.getByRole('button', { name: 'Recover tabs…' });
+  await recover.click();
+  await expect(popup.getByRole('heading', { name: 'Apply 125% to 2 tabs?' })).toBeVisible();
+  await expect(popup.getByText(/override another extension/)).toBeVisible();
+  await popup.getByRole('button', { name: 'Cancel' }).click();
+  expect(await zoom(popup, ...ids)).toEqual([100, 100]);
+  await recover.click();
+  await popup.getByRole('button', { name: 'Confirm recovery' }).click();
+  await expect.poll(() => zoom(popup, ...ids)).toEqual([125, 125]);
+  for (const page of pages) await expect(page.locator('body')).toContainText('Unsaved draft');
+  await select(popup, 'Off');
+  expect(await zoom(popup, ...ids)).toEqual([90, 100]);
+  await expect(recover).toBeHidden();
+});
+
+test('recovery rechecks scope and skips new conflicts outside the confirmed list', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [changed, later] = await openSites(worker, sites);
+  await setConflictingZoom(worker, changed);
+  await worker.evaluate(id => chrome.tabs.setZoomSettings(id, { mode: 'disabled' }), later);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await popup.getByRole('button', { name: 'Recover tabs…' }).click();
+  await expect(popup.getByRole('heading', { name: 'Apply 125% to 1 tab?' })).toBeVisible();
+  await worker.evaluate(id => chrome.tabs.setZoomSettings(id, { mode: 'disabled' }), changed);
+  await setConflictingZoom(worker, later);
+  await popup.getByRole('button', { name: 'Confirm recovery' }).click();
+  await expect(popup.getByText('Recovered 0 of 1 tab.')).toBeVisible();
+  expect(await zoom(worker, changed, later)).toEqual([100, 175]);
+});
+
+const conflictMessage = 'This tab has conflicting zoom settings. Use Recover tabs… or reload this page.';
+
+test('toolbar explains how to recover when an extension reload clears managed tab records', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const toolbarPopup = await toolbar(context, worker);
+  const [, id] = await openSites(worker, sites);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Laptop');
+  await expect.poll(() => worker.evaluate(id => chrome.tabs.getZoomSettings(id), id))
+    .toMatchObject({ scope: 'per-tab' });
+  await popup.close();
+  // Simulate an extension reload: the document keeps per-tab zoom but session storage is lost.
+  await worker.evaluate(() => chrome.storage.session.clear());
+  const page = context.pages().find(page => page.url() === sites[1]);
+  await toolbarPopup.open(page);
+  await toolbarPopup.select('Monitor · 125%');
+  await toolbarPopup.expectSelection('Monitor · 125%', `This tab · 100%\n${conflictMessage}`);
+  expect(await zoom(worker, id)).toEqual([100]);
+  await toolbarPopup.close();
+  const fresh = await worker.evaluate(async url => (await chrome.tabs.create({ url })).id, sites[0]);
+  await expect.poll(() => zoom(worker, fresh)).toEqual([125]);
+  await page.reload();
+  await expect.poll(() => zoom(worker, id)).toEqual([125]);
+});
+
 test('toolbar explains conflicting zoom settings and still switches other tabs', async ({ context, sites }) => {
   const worker = await viewport(context);
   const popup = await toolbar(context, worker);
   const ids = await openSites(worker, sites);
   const page = context.pages().find(page => page.url() === sites[1]);
   await setConflictingZoom(worker, ids[1]);
-  const reason = 'This tab · 175%\nThis tab has conflicting zoom settings.';
+  const reason = `This tab · 175%\n${conflictMessage}`;
   await checkSkippedTab({ worker, popup, page, ids, percent: 175, monitor: reason, laptop: reason });
 });
 

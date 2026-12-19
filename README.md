@@ -53,6 +53,21 @@ clears its record of managed tabs.
 - **Remove:** Open `chrome://extensions` and click **Remove** on the
   Viewport card. Confirm when prompted.
 
+If you reloaded Viewport with a preset active, existing tabs may report
+**conflicting zoom settings**. Chrome can keep the tab's zoom while clearing
+Viewport's record of managing it. To recover without refreshing pages:
+
+1. Select your desired preset and click **Recover tabs…**.
+2. Review the number of tabs across all regular windows. Chrome cannot tell
+   Viewport which extension set their zoom. **Confirm recovery** applies the
+   active preset to those tabs and may override another extension's zoom.
+3. Choose **Cancel** instead if you want to leave those settings alone.
+   You can refresh individual pages to reapply the preset as they load.
+
+Recovery only includes automatic per-tab zoom outside Viewport's control.
+It skips managed tabs, including those with temporary zoom. **Off** restores
+saved site zoom in recovered tabs.
+
 ## Privacy and permissions
 
 Only `storage` is requested. Presets and selection stay in local storage for

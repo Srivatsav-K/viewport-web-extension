@@ -1,5 +1,5 @@
 import { selection, zoomSteps } from './presets.js';
-import { applyToOpenTabs, applyToTab, forgetTab } from './zoom.js';
+import { applyToOpenTabs, applyToTab, forgetTab, recoverTabs } from './zoom.js';
 
 /** @param {chrome.tabs.Tab} tab */
 async function applyActiveToTab(tab) {
@@ -100,13 +100,21 @@ async function remove({ id, restore }) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || !['select', 'save', 'delete'].includes(message?.type)) return;
+  if (sender.id !== chrome.runtime.id || !['select', 'save', 'delete', 'recover'].includes(message?.type)) return;
 
   void (async () => {
     try {
       // A later Off must see every tab claimed by the preceding selection.
       respond(await navigator.locks.request('selection', async () => {
         if (message.type === 'select') return select(message.id);
+        if (message.type === 'recover') {
+          const state = await selection();
+          const preset = state.presets.find(item => item.id === state.active);
+          if (!preset || preset.id !== message.id || preset.percent !== message.percent) {
+            throw new Error('Selection changed');
+          }
+          return { state, count: await recoverTabs(message.ids, preset.percent) };
+        }
         if (message.type === 'delete') return remove(message);
         return save(message);
       }));

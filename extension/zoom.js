@@ -26,7 +26,7 @@ async function savedStatus(id) {
 /**
  * @param {number} id
  * @returns {Promise<{
- *   status: 'managed' | 'blocked' | 'conflict' | 'available',
+ *   status: 'managed' | 'blocked' | 'conflict' | 'recoverable' | 'available',
  *   settings: chrome.tabs.ZoomSettings,
  * }>}
  */
@@ -35,7 +35,7 @@ async function inspectTab(id) {
   const settings = await chrome.tabs.getZoomSettings(id);
   if (settings.mode !== 'automatic') return { status: 'conflict', settings };
   if (settings.scope === 'per-tab') {
-    return { status: saved === 'managed' ? 'managed' : 'conflict', settings };
+    return { status: saved === 'managed' ? 'managed' : 'recoverable', settings };
   }
   return { status: saved === 'blocked' ? 'blocked' : 'available', settings };
 }
@@ -43,6 +43,39 @@ async function inspectTab(id) {
 /** @param {number} id */
 export async function tabStatus(id) {
   return (await inspectTab(id)).status;
+}
+
+export async function recoveryCandidates() {
+  const tabs = await chrome.tabs.query({});
+  const ids = await Promise.all(tabs.map(async ({ id, incognito, discarded }) => {
+    if (id == null || incognito || discarded) return;
+    try {
+      if (await tabStatus(id) === 'recoverable') return id;
+    } catch {
+      // A tab can close while the popup is counting candidates.
+    }
+  }));
+  return ids.filter(id => id !== undefined);
+}
+
+/**
+ * Only claim tabs from the confirmed list, and only after Chrome accepts the zoom.
+ * @param {number[]} ids
+ * @param {number} percent
+ */
+export async function recoverTabs(ids, percent) {
+  const results = await Promise.all(ids.map(async id => {
+    try {
+      const tab = await chrome.tabs.get(id);
+      if (tab.incognito || tab.discarded || await tabStatus(id) !== 'recoverable') return false;
+      await chrome.tabs.setZoom(id, percent / 100);
+      await rememberTab(id, 'managed');
+      return true;
+    } catch {
+      return false;
+    }
+  }));
+  return results.filter(Boolean).length;
 }
 
 /** @param {number} id */
@@ -83,7 +116,7 @@ export async function applyToTab({ id, incognito, discarded }, percent, trigger 
   try {
     if (percent === null) return await restore(id);
     const { status, settings } = await inspectTab(id);
-    if (status === 'conflict') {
+    if (status === 'conflict' || status === 'recoverable') {
       await forgetTab(id);
       return { id, status: 'conflict' };
     }

@@ -1,8 +1,9 @@
 import { selection, zoomSteps } from './presets.js';
 import { tabFeedback } from './feedback.js';
+import { recoveryCandidates } from './zoom.js';
 
 const main = /** @type {HTMLElement} */ (document.querySelector('main'));
-const feedback = document.querySelector('[role="status"]');
+const feedback = /** @type {HTMLElement} */ (document.querySelector('[role="status"]'));
 const alert = document.querySelector('[role="alert"]');
 const form = /** @type {HTMLFormElement} */ (document.querySelector('form'));
 const presetName = /** @type {HTMLInputElement} */ (document.querySelector('#name'));
@@ -13,6 +14,10 @@ const remove = /** @type {HTMLButtonElement} */ (document.querySelector('#delete
 const confirmation = /** @type {HTMLElement} */ (document.querySelector('#confirmation'));
 const prompt = /** @type {HTMLElement} */ (confirmation.querySelector('h2'));
 const warning = /** @type {HTMLElement} */ (confirmation.querySelector('p'));
+const recovery = /** @type {HTMLElement} */ (document.querySelector('#recovery'));
+const recoveryTitle = /** @type {HTMLElement} */ (recovery.querySelector('h2'));
+const confirmRecovery = /** @type {HTMLButtonElement} */ (document.querySelector('#recover'));
+const summary = /** @type {HTMLElement} */ (document.querySelector('#summary'));
 
 for (const step of zoomSteps) {
   steps.add(new Option(`${Math.round(step)}%`, String(step), step === 100));
@@ -32,7 +37,6 @@ let revision = 0;
  * @param {string | null} id
  */
 async function updateFeedback(state, id) {
-  if (!feedback) return;
   const current = ++revision;
   feedback.textContent = '';
   const text = await tabFeedback(state.presets.find(item => item.id === id)?.percent);
@@ -42,6 +46,7 @@ async function updateFeedback(state, id) {
 
 /** @param {import('./presets.js').Preset} [preset] */
 function edit(preset) {
+  summary.textContent = '';
   editing = preset?.id ?? null;
   remove.hidden = !preset;
   prompt.textContent = preset ? `Delete “${preset.name}”?` : '';
@@ -59,6 +64,10 @@ function edit(preset) {
 /** @param {import('./presets.js').Selection} state */
 function render(state) {
   const { presets, active } = state;
+  const recover = document.createElement('button');
+  recover.textContent = 'Recover tabs…';
+  recover.hidden = active === null;
+  recover.addEventListener('click', previewRecovery);
   main.replaceChildren();
   showChoices();
   for (const preset of [null, ...presets]) {
@@ -70,6 +79,8 @@ function render(state) {
       try {
         const result = await chrome.runtime.sendMessage({ type: 'select', id });
         if (result.error) throw new Error();
+        recover.hidden = id === null;
+        summary.textContent = '';
         for (const choice of main.querySelectorAll('button[aria-pressed]')) {
           choice.ariaPressed = String(choice === button);
         }
@@ -98,10 +109,58 @@ function render(state) {
   const add = document.createElement('button');
   add.textContent = 'Add';
   add.addEventListener('click', () => edit());
-  main.append(add);
+  main.append(add, recover);
+}
+
+async function previewRecovery() {
+  main.inert = true;
+  summary.textContent = '';
+  if (alert) alert.textContent = '';
+  try {
+    const { presets, active } = await selection();
+    const preset = presets.find(item => item.id === active);
+    if (!preset) throw new Error();
+    const ids = await recoveryCandidates();
+    if (!ids.length) {
+      summary.textContent = 'No tabs with conflicting per-tab zoom found.';
+      return;
+    }
+    main.hidden = true;
+    feedback.hidden = true;
+    const total = `${ids.length} ${ids.length === 1 ? 'tab' : 'tabs'}`;
+    recoveryTitle.textContent = `Apply ${Math.round(preset.percent)}% to ${total}?`;
+    recovery.hidden = false;
+    recovery.querySelector('button')?.focus();
+    confirmRecovery.onclick = async () => {
+      confirmRecovery.disabled = true;
+      recovery.inert = true;
+      try {
+        const result = await chrome.runtime.sendMessage({
+          type: 'recover', id: preset.id, percent: preset.percent, ids,
+        });
+        if (result.error) throw new Error();
+        render(result.state);
+        summary.textContent = `Recovered ${result.count} of ${total}.`;
+        await updateFeedback(result.state, result.state.active);
+      } catch {
+        showChoices();
+        if (alert) alert.textContent = 'Could not recover tabs. Reopen Viewport and try again.';
+      } finally {
+        confirmRecovery.disabled = false;
+        recovery.inert = false;
+      }
+    };
+  } catch {
+    if (alert) alert.textContent = 'Could not check tabs. Reopen Viewport and try again.';
+  } finally {
+    main.inert = false;
+  }
 }
 
 function showChoices() {
+  feedback.hidden = false;
+  recovery.hidden = true;
+  summary.textContent = '';
   confirmation.hidden = true;
   form.hidden = true;
   main.hidden = false;

@@ -10,6 +10,13 @@
     <h1>Page zoom</h1>
     <div role="status"></div>
     <main></main>
+    <section id="recovery" hidden>
+      <h2></h2>
+      <p>Viewport will take over conflicting per-tab zoom across all regular windows without reloading pages. This may override another extension’s zoom settings.</p>
+      <button class="cancel">Cancel</button>
+      <button id="recover">Confirm recovery</button>
+    </section>
+    <div id="summary" aria-live="polite"></div>
     <form hidden novalidate>
       <label>Name <input id="name" autocomplete="off"></label>
       <label>Page zoom <select></select></label>

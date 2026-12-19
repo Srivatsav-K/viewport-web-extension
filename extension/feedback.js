@@ -9,8 +9,10 @@ export async function tabFeedback(target) {
     const status = await tabStatus(tab.id);
     const percent = Math.round(100 * await chrome.tabs.getZoom(tab.id));
     const lines = percent === Math.round(target) ? [] : [`This tab · ${percent}%`];
-    if (status === 'conflict') {
-      lines.push('This tab has conflicting zoom settings.');
+    if (status === 'recoverable') {
+      lines.push('This tab has conflicting zoom settings. Use Recover tabs… or reload this page.');
+    } else if (status === 'conflict') {
+      lines.push('This tab has conflicting zoom settings. Check other zoom extensions.');
     } else if (status === 'blocked') {
       lines.push('Chrome blocks zoom changes on this page.');
     }
