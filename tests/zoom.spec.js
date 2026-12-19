@@ -650,3 +650,116 @@ test('confirming active deletion restores saved site zoom and an empty list stay
     await restarted.close();
   }
 });
+
+// Use an inactive extension page to interact with the toolbar's own document.
+// Opening popup.html as the current tab would hide the website we're checking.
+async function toolbar(context, worker) {
+  const observer = await context.newPage();
+  await observer.goto(await worker.evaluate(() => chrome.runtime.getURL('manifest.json')));
+  return {
+    async open(page) {
+      await page.bringToFront();
+      await worker.evaluate(() => chrome.action.openPopup());
+      await observer.waitForFunction(() =>
+        chrome.extension.getViews({ type: 'popup' })[0]?.document.querySelector('[aria-pressed="true"]'));
+    },
+    async close() {
+      await observer.evaluate(() => chrome.extension.getViews({ type: 'popup' })[0].close());
+      await observer.waitForFunction(() => !chrome.extension.getViews({ type: 'popup' }).length);
+    },
+    async select(label) {
+      await observer.evaluate(label => {
+        const [view] = chrome.extension.getViews({ type: 'popup' });
+        const buttons = [...view.document.querySelectorAll('button')];
+        buttons.find(button => button.innerText === label).click();
+      }, label);
+    },
+    async expectSelection(label, feedback = '') {
+      await expect.poll(() => observer.evaluate(() => {
+        const [view] = chrome.extension.getViews({ type: 'popup' });
+        return [
+          view.document.querySelector('[aria-pressed="true"]')?.innerText,
+          view.document.querySelector('[role="status"]')?.innerText ?? '',
+        ];
+      })).toEqual([label, feedback]);
+    },
+  };
+}
+
+test('toolbar shows temporary zoom only on the tab that differs from Monitor', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const popup = await toolbar(context, worker);
+  const first = await context.newPage();
+  await first.goto(sites[0]);
+  const second = await context.newPage();
+  await second.goto(sites[0]);
+  await popup.open(first);
+  await popup.select('Monitor · 125%');
+  await popup.expectSelection('Monitor · 125%');
+  await popup.close();
+  await worker.evaluate(() => chrome.tabs.setZoom(1.5));
+  await popup.open(first);
+  await popup.expectSelection('Monitor · 125%', 'This tab · 150%');
+  expect(await worker.evaluate(() => chrome.tabs.getZoom())).toBeCloseTo(1.5);
+  await popup.close();
+  await popup.open(second);
+  await popup.expectSelection('Monitor · 125%');
+  expect(await worker.evaluate(() => chrome.tabs.getZoom())).toBeCloseTo(1.25);
+});
+
+test('toolbar clears temporary zoom feedback on reselection and Off', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const popup = await toolbar(context, worker);
+  const page = await context.newPage();
+  await page.goto(sites[0]);
+  await worker.evaluate(() => chrome.tabs.setZoom(0.9));
+  await popup.open(page);
+  await popup.select('Monitor · 125%');
+  await popup.expectSelection('Monitor · 125%');
+  for (const [choice, expectedZoom] of [['Monitor · 125%', 1.25], ['Off', 0.9]]) {
+    await popup.close();
+    await worker.evaluate(() => chrome.tabs.setZoom(1.5));
+    await popup.open(page);
+    await popup.expectSelection('Monitor · 125%', 'This tab · 150%');
+    await popup.select(choice);
+    await popup.expectSelection(choice);
+    expect(await worker.evaluate(() => chrome.tabs.getZoom())).toBeCloseTo(expectedZoom);
+  }
+  await popup.close();
+  await popup.open(page);
+  await popup.expectSelection('Off');
+});
+
+async function checkSkippedTab({ worker, popup, page, ids, percent, monitor, laptop }) {
+  await popup.open(page);
+  await popup.select('Monitor · 125%');
+  await popup.expectSelection('Monitor · 125%', monitor);
+  expect(await zoom(worker, ...ids)).toEqual([125, percent]);
+  await popup.close();
+  await popup.open(page);
+  await popup.expectSelection('Monitor · 125%', monitor);
+  await popup.select('Laptop · 100%');
+  await popup.expectSelection('Laptop · 100%', laptop);
+  expect(await zoom(worker, ...ids)).toEqual([100, percent]);
+}
+
+test('toolbar explains conflicting zoom settings and still switches other tabs', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const popup = await toolbar(context, worker);
+  const ids = await openSites(worker, sites);
+  const page = context.pages().find(page => page.url() === sites[1]);
+  await setConflictingZoom(worker, ids[1]);
+  const reason = 'This tab · 175%\nThis tab has conflicting zoom settings.';
+  await checkSkippedTab({ worker, popup, page, ids, percent: 175, monitor: reason, laptop: reason });
+});
+
+test('toolbar explains Chrome’s zoom restriction on Settings and still switches other tabs', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const popup = await toolbar(context, worker);
+  const ids = await openSites(worker, [sites[0], 'chrome://settings/']);
+  const page = context.pages().find(page => page.url() === 'chrome://settings/');
+  const reason = 'Chrome blocks zoom changes on this page.';
+  await checkSkippedTab({
+    worker, popup, page, ids, percent: 100, monitor: `This tab · 100%\n${reason}`, laptop: reason,
+  });
+});

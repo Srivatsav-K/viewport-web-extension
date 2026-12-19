@@ -1,6 +1,8 @@
 import { selection, zoomSteps } from './presets.js';
+import { tabFeedback } from './feedback.js';
 
 const main = /** @type {HTMLElement} */ (document.querySelector('main'));
+const feedback = document.querySelector('[role="status"]');
 const alert = document.querySelector('[role="alert"]');
 const form = /** @type {HTMLFormElement} */ (document.querySelector('form'));
 const presetName = /** @type {HTMLInputElement} */ (document.querySelector('#name'));
@@ -23,6 +25,20 @@ steps.addEventListener('change', () => {
 
 /** @type {string | null} */
 let editing = null;
+let revision = 0;
+
+/**
+ * @param {import('./presets.js').Selection} state
+ * @param {string | null} id
+ */
+async function updateFeedback(state, id) {
+  if (!feedback) return;
+  const current = ++revision;
+  feedback.textContent = '';
+  const text = await tabFeedback(state.presets.find(item => item.id === id)?.percent);
+  // A newer selection may have completed while Chrome was reading this tab.
+  if (current === revision) feedback.textContent = text;
+}
 
 /** @param {import('./presets.js').Preset} [preset] */
 function edit(preset) {
@@ -41,7 +57,8 @@ function edit(preset) {
 }
 
 /** @param {import('./presets.js').Selection} state */
-function render({ presets, active }) {
+function render(state) {
+  const { presets, active } = state;
   main.replaceChildren();
   showChoices();
   for (const preset of [null, ...presets]) {
@@ -57,6 +74,7 @@ function render({ presets, active }) {
           choice.ariaPressed = String(choice === button);
         }
         if (alert) alert.textContent = '';
+        await updateFeedback(state, id);
       } catch {
         if (alert) alert.textContent = 'Could not switch presets. Try again.';
       }
@@ -108,6 +126,7 @@ document.querySelector('#confirm')?.addEventListener('click', async () => {
     });
     if (result.error) throw new Error();
     render(result);
+    await updateFeedback(result, result.active);
   } catch {
     if (alert) alert.textContent = 'Could not delete preset. Reopen Viewport to try again.';
   }
@@ -131,13 +150,16 @@ form.addEventListener('submit', async event => {
     }
     if (result.error) throw new Error();
     render(result);
+    await updateFeedback(result, result.active);
   } catch {
     if (alert) alert.textContent = 'Could not save preset. Try again.';
   }
 });
 
 try {
-  render(await selection());
+  const state = await selection();
+  render(state);
+  await updateFeedback(state, state.active);
 } catch {
   if (alert) alert.textContent = 'Could not load presets. Reopen Viewport to try again.';
 }

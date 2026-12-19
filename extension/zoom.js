@@ -1,18 +1,53 @@
 /** @param {number} id */
-function managedTabKey(id) {
-  return `managed:${id}`;
+function tabKey(id) {
+  return `zoom:${id}`;
 }
 
 /** @param {number} id */
 export function forgetTab(id) {
-  return chrome.storage.session.remove(managedTabKey(id));
+  return chrome.storage.session.remove(tabKey(id));
+}
+
+/**
+ * @param {number} id
+ * @param {'managed' | 'blocked'} status
+ */
+function rememberTab(id, status) {
+  return chrome.storage.session.set({ [tabKey(id)]: status });
+}
+
+/** @param {number} id */
+async function savedStatus(id) {
+  const key = tabKey(id);
+  const saved = await chrome.storage.session.get(key);
+  return saved[key];
+}
+
+/**
+ * @param {number} id
+ * @returns {Promise<{
+ *   status: 'managed' | 'blocked' | 'conflict' | 'available',
+ *   settings: chrome.tabs.ZoomSettings,
+ * }>}
+ */
+async function inspectTab(id) {
+  const saved = await savedStatus(id);
+  const settings = await chrome.tabs.getZoomSettings(id);
+  if (settings.mode !== 'automatic') return { status: 'conflict', settings };
+  if (settings.scope === 'per-tab') {
+    return { status: saved === 'managed' ? 'managed' : 'conflict', settings };
+  }
+  return { status: saved === 'blocked' ? 'blocked' : 'available', settings };
+}
+
+/** @param {number} id */
+export async function tabStatus(id) {
+  return (await inspectTab(id)).status;
 }
 
 /** @param {number} id */
 async function managed(id) {
-  const key = managedTabKey(id);
-  const saved = await chrome.storage.session.get(key);
-  if (saved[key] !== true) return false;
+  if (await savedStatus(id) !== 'managed') return false;
   const settings = await chrome.tabs.getZoomSettings(id);
   if (settings.mode === 'automatic' && settings.scope === 'per-tab') return true;
   // A later per-tab setting could belong to another controller.
@@ -47,18 +82,32 @@ export async function applyToTab({ id, incognito, discarded }, percent, trigger 
   if (id == null || incognito || discarded) return { id, status: 'skipped' };
   try {
     if (percent === null) return await restore(id);
-    const { mode, scope } = await chrome.tabs.getZoomSettings(id);
-    if (mode !== 'automatic') {
+    const { status, settings } = await inspectTab(id);
+    if (settings.mode !== 'automatic') {
       await forgetTab(id);
       return { id, status: 'conflict' };
     }
-    if (scope === 'per-origin') {
-      await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
-      await chrome.storage.session.set({ [managedTabKey(id)]: true });
-    } else if (trigger === 'load') {
+    if (trigger === 'load' && settings.scope !== 'per-origin') {
       // Chrome resets per-tab scope on a new document. Section links and
       // history changes can also signal loading but keep that scope.
       return { id, status: 'skipped' };
+    }
+    if (status === 'conflict') {
+      await forgetTab(id);
+      return { id, status: 'conflict' };
+    }
+    if (status !== 'managed') {
+      try {
+        await chrome.tabs.setZoomSettings(id, { mode: 'automatic', scope: 'per-tab' });
+      } catch (error) {
+        // Protected pages report ordinary zoom settings. Remember a denial
+        // until the next attempt so opening the popup never probes with a write.
+        if (error instanceof Error && /cannot access|cannot be scripted/i.test(error.message)) {
+          await rememberTab(id, 'blocked');
+        }
+        return { id, status: 'unavailable' };
+      }
+      await rememberTab(id, 'managed');
     }
     if (!await managed(id)) return { id, status: 'conflict' };
     await chrome.tabs.setZoom(id, percent / 100);
