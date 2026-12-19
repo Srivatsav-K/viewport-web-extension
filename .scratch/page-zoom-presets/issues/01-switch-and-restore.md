@@ -85,3 +85,25 @@ page loads, preset editing, and tab-specific popup messages belong to 02–04.
   (9/9 Chromium 161.0.8219.4), and
   `GOOGLE_CHROME=1 npm test -- --output=test-results-google`
   (9/9 Google Chrome 160.0.8195.19) passed. No unresolved test failures.
+
+### Restoration gate recheck — 2026-12-19
+
+- Passed on `881bcb6` (`feat/page-zoom-presets`), with no implementation or
+  test changes. Node 24.22.1, Playwright 1.66.1. `npm ci` and
+  `npm run typecheck` passed. Browser commands used `TMPDIR="$PWD/node_modules"`
+  for a fresh disposable profile per test. Each launch confirmed the Viewport
+  service worker by manifest name.
+- Playwright Chromium 161.0.8219.4: `npm test` passed 9/9;
+  `npm test -- -g 'during navigation' --repeat-each=4 --workers=2` passed 4/4.
+- Google Chrome 160.0.8195.19: `GOOGLE_CHROME=1 npm test -- --output=test-results-google`
+  passed 9/9; the same command with `-g 'during navigation' --repeat-each=4 --workers=2`
+  passed 4/4. Headless Chrome used Developer mode and the unpacked extension
+  test flags; the native Load unpacked chooser was not exercised.
+- In both browsers, scenario 2 measured `localhost` / `127.0.0.1` at
+  90% / 110%, then 125% / 125% on Monitor, 100% / 100% on Laptop and
+  90% / 110% on Off and after reopening. Only `localhost` had a saved entry
+  (90%) before and after. Off during navigation to `localhost` left both
+  tabs at 90%, the same single entry and 90% / 110% on reopening. No race
+  reproduced; the separate Chrome calls still allow a navigation between them.
+  Off after a worker restart and rapid switching in the real toolbar popup
+  also passed. No outstanding restoration failures.
