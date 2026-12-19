@@ -1,17 +1,39 @@
 import { selection, zoomSteps } from './presets.js';
 import { applyToOpenTabs, applyToTab, forgetTab } from './zoom.js';
 
+/** @param {chrome.tabs.Tab} tab */
+async function applyActiveToTab(tab) {
+  await navigator.locks.request('selection', async () => {
+    const { presets, active } = await selection();
+    const preset = presets.find(item => item.id === active);
+    if (preset) await applyToTab(tab, preset.percent, 'load');
+  });
+}
+
 chrome.tabs.onUpdated.addListener(async (_id, change, tab) => {
-  if (change.status !== 'loading') return;
+  if (change.status !== 'loading' && change.status !== 'complete') return;
   try {
-    await navigator.locks.request('selection', async () => {
-      const { presets, active } = await selection();
-      const preset = presets.find(item => item.id === active);
-      if (preset) await applyToTab(tab, preset.percent, 'load');
-    });
+    await applyActiveToTab(tab);
   } catch (error) {
     console.error('Could not apply preset on page load', error);
   }
+});
+
+async function reconcileOnStartup() {
+  await navigator.locks.request('selection', async () => {
+    const { started } = await chrome.storage.session.get('started');
+    if (started) return;
+    await chrome.storage.session.set({ started: true });
+    const { presets, active } = await selection();
+    const preset = presets.find(item => item.id === active);
+    if (!preset) return;
+    const tabs = await chrome.tabs.query({});
+    await Promise.all(tabs.map(tab => applyToTab(tab, preset.percent, 'load')));
+  });
+}
+
+void reconcileOnStartup().catch(error => {
+  console.error('Could not apply preset to restored pages', error);
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
