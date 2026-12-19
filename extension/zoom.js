@@ -9,10 +9,15 @@ export function forgetTab(id) {
 }
 
 /** @param {number} id */
-async function managed(id) {
+export async function tabStatus(id) {
   const key = managedTabKey(id);
   const saved = await chrome.storage.session.get(key);
-  if (saved[key] !== true) return false;
+  return saved[key] === true ? 'managed' : saved[key] === 'blocked' ? 'blocked' : 'unmanaged';
+}
+
+/** @param {number} id */
+async function managed(id) {
+  if (await tabStatus(id) !== 'managed') return false;
   const settings = await chrome.tabs.getZoomSettings(id);
   if (settings.mode === 'automatic' && settings.scope === 'per-tab') return true;
   // A later per-tab setting could belong to another controller.
@@ -51,7 +56,12 @@ export async function applyToOpenTabs(percent) {
       if (!await managed(id)) return { id, status: 'conflict' };
       await chrome.tabs.setZoom(id, percent / 100);
       return { id, status: 'applied' };
-    } catch {
+    } catch (error) {
+      // Chrome exposes normal zoom settings even on protected pages. Remember
+      // a denied change so opening the popup never needs to probe with a write.
+      if (error instanceof Error && /cannot access|cannot be scripted/i.test(error.message)) {
+        await chrome.storage.session.set({ [managedTabKey(id)]: 'blocked' });
+      }
       return { id, status: 'unavailable' };
     }
   }));
