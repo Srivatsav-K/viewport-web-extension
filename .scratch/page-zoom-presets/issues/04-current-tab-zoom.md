@@ -69,3 +69,12 @@ and 6. Use existing open tabs, the example presets, and the outcomes from
   `TMPDIR="$PWD/node_modules" GOOGLE_CHROME=1 npm test -- --output=test-results-google`
   passed 13/13 in Google Chrome 160.0.8195.19. No unresolved findings or
   failures.
+- Merged `feat/page-zoom-presets` (`9dc5811`, tickets 02 and 03) in
+  `f0bea6c`, resolving ticket 04 conflicts only: kept load-trigger handling
+  in the shared tab-status flow, feedback alongside preset editing and
+  deletion, status styling, and both sets of tests. After the merge,
+  `npm run typecheck` passed and both browsers passed the full 26/26 suite:
+  `TMPDIR="$PWD/node_modules" npm test -- --output=test-results` in
+  Playwright Chromium 161.0.8219.4 and
+  `TMPDIR="$PWD/node_modules" GOOGLE_CHROME=1 npm test -- --output=test-results-google`
+  in Google Chrome 160.0.8195.19.
