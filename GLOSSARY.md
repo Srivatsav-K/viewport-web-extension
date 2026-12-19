@@ -28,6 +28,12 @@ _Avoid_: Site exception
 A tab where the **Active preset** governs **Page zoom**, even during a **Temporary zoom** change.
 _Avoid_: Active tab
 
+**Recoverable tab**:
+A fully loaded regular tab with conflicting per-tab zoom that Viewport can take over with confirmation. Another extension may control its zoom.
+
+**Tab recovery**:
+Applying the **Active preset** to confirmed **Recoverable tabs** without refreshing their pages. Each successful recovery makes the tab a **Managed tab**.
+
 **Off**:
-The state in which there is no **Active preset** and Chrome uses **Saved site zoom**.
+The state in which there is no **Active preset**. Choosing Off restores **Saved site zoom** in **Managed tabs** and leaves other tabs alone.
 _Avoid_: 100% preset

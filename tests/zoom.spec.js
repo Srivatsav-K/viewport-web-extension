@@ -91,6 +91,25 @@ async function openSites(worker, sites) {
   return ids;
 }
 
+test('Chrome can decode each declared extension and toolbar icon at its advertised size', async ({ context }) => {
+  const worker = await viewport(context);
+  const sizes = await worker.evaluate(async () => {
+    const { icons, action } = chrome.runtime.getManifest();
+    return Promise.all([icons, action.default_icon].map(async set => {
+      const dimensions = {};
+      for (const [size, path] of Object.entries(set)) {
+        const response = await fetch(chrome.runtime.getURL(path));
+        const image = await createImageBitmap(await response.blob());
+        dimensions[size] = [image.width, image.height];
+        image.close();
+      }
+      return dimensions;
+    }));
+  });
+  const toolbarIcons = { 16: [16, 16], 32: [32, 32], 48: [48, 48] };
+  expect(sizes).toEqual([{ ...toolbarIcons, 128: [128, 128] }, toolbarIcons]);
+});
+
 test('first use shows Off and both presets without changing saved site zoom', async ({ context, sites }) => {
   const worker = await viewport(context);
   const [first, second] = await openSites(worker, sites);
@@ -846,6 +865,38 @@ test('recovery after Reload in the extensions manager keeps existing documents',
   await select(popup, 'Off');
   expect(await zoom(popup, ...ids)).toEqual([90, 100]);
   await expect(recover).toBeHidden();
+});
+
+test('recovery preserves temporary zoom and reports when no recoverable tabs remain', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [managed, conflict] = await openSites(worker, sites);
+  await setConflictingZoom(worker, conflict);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await worker.evaluate(id => chrome.tabs.setZoom(id, 1.5), managed);
+  const recover = popup.getByRole('button', { name: 'Recover tabs…' });
+  await recover.click();
+  await expect(popup.getByRole('heading', { name: 'Apply 125% to 1 tab?' })).toBeVisible();
+  await popup.getByRole('button', { name: 'Confirm recovery' }).click();
+  await expect(popup.getByText('Recovered 1 of 1 tab.')).toBeVisible();
+  await recover.click();
+  await expect(popup.getByText('No tabs with conflicting per-tab zoom found.')).toBeVisible();
+  await expect(popup.getByRole('button', { name: 'Confirm recovery' })).toBeHidden();
+  expect(await zoom(worker, managed, conflict)).toEqual([150, 125]);
+});
+
+test('recovery rejects a confirmation after another popup switches presets', async ({ context, sites }) => {
+  const worker = await viewport(context);
+  const [regular, conflict] = await openSites(worker, sites);
+  await setConflictingZoom(worker, conflict);
+  const popup = await openPopup(context, worker);
+  await select(popup, 'Monitor');
+  await popup.getByRole('button', { name: 'Recover tabs…' }).click();
+  await expect(popup.getByRole('heading', { name: 'Apply 125% to 1 tab?' })).toBeVisible();
+  await select(await openPopup(context, worker), 'Laptop');
+  await popup.getByRole('button', { name: 'Confirm recovery' }).click();
+  await expect(popup.getByRole('alert')).toContainText('Could not recover tabs');
+  expect(await zoom(worker, regular, conflict)).toEqual([100, 175]);
 });
 
 test('recovery skips pending navigation and preserves both sites’ saved zoom', async ({ context, sites }) => {

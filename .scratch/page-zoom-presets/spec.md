@@ -20,7 +20,9 @@ See the [glossary](../../GLOSSARY.md) for the terms used below.
 - Remember the preset list and selection, including Off, across Chrome restarts.
   Keep them local to this profile and computer.
 - Skip Incognito, pages where Chrome blocks zoom changes, and tabs already
-  under conflicting zoom controls. A saved site zoom is never a conflict.
+  under conflicting zoom controls during normal switching and page loads.
+  [Tab recovery](#tab-recovery) is the only exception for conflicting controls.
+  A saved site zoom is never a conflict.
   Failure in one tab must not stop other tabs from updating.
 - Laptop and Monitor are editable names. Switching is manual. Display detection,
   site exceptions, device sync, keyboard shortcuts, and other display settings
@@ -40,6 +42,30 @@ When the current tab differs from the active preset, show both values, for
 example, “Monitor · 125%” and “This tab · 150%”. For a protected page or
 conflicting zoom controls, explain why the tab was skipped. Keep switching
 available for other tabs. Reconsider a skipped tab when it loads a new page.
+
+Use the teal zoom icon for the toolbar and extension list. Chrome may show
+its own zoom controls with that icon when zoom changes. Viewport does not
+control this browser UI. See [ADR 0001](../../docs/adr/0001-native-per-tab-zoom.md).
+
+### Tab recovery
+
+Reloading the extension can leave open tabs at their old zoom without a
+managed tab record. A service worker restart alone retains those records.
+See [ADR 0002](../../docs/adr/0002-confirm-tab-recovery.md).
+
+- Show **Recover tabs…** only with an active preset. For a recoverable
+  current tab, offer recovery or refreshing the page. For other conflicts,
+  suggest checking other zoom extensions.
+- Count fully loaded, non-discarded regular tabs across all windows with
+  automatic per-tab zoom outside Viewport’s control. Exclude managed tabs,
+  including those with temporary zoom. If none qualify, explain and stop.
+- Show the count and percentage. Warn that recovery may override another
+  extension. Cancel and closing the popup before confirmation change nothing.
+- On **Confirm recovery**, reject a changed active preset or percentage.
+  Recheck only the listed tabs. Skip closed, loading or otherwise ineligible
+  tabs and continue after individual failures. Apply the active preset
+  without reloading documents. Report the number recovered out of the
+  original count. Off restores saved site zoom in successfully recovered tabs.
 
 ### Preset rules
 
@@ -96,6 +122,12 @@ saved site zoom. While Off, leave Chrome’s normal zoom behavior alone.
    zoom controls, and an Incognito window. Confirm they remain unchanged while
    eligible tabs update. Verify the popup explains skipped regular tabs and
    that navigating a skipped regular tab to an eligible page applies the preset.
+7. **Tab recovery:** With Laptop active and a draft in each of two windows,
+   reload Viewport from `chrome://extensions`. Select Monitor. The two tabs
+   stay at 100%. Preview recovery, cancel, then confirm a new preview. Verify
+   125% on both tabs, intact drafts and saved site zoom after Off. Repeat
+   with a changed selection, a new conflict, a tab navigating during
+   confirmation, temporary zoom in a managed tab and no recoverable tabs.
 
 ## Browser testing
 
@@ -118,9 +150,9 @@ of the popup. Record the browser and version used. See the
 Use [Chrome’s native tab zoom](https://developer.chrome.com/docs/extensions/reference/api/tabs#type-ZoomSettingsScope)
 in automatic, per-tab mode. Chrome resets this mode on a new document.
 Track which tabs Viewport manages across service worker restarts. Chrome
-exposes zoom settings without identifying the owner; avoid claiming tabs
-already in a special mode. These behaviors should be possible with local and
-session storage, without reading page content or collecting browsing history.
+exposes zoom settings without identifying the owner. Claim conflicting
+per-tab zoom only through confirmed recovery. Use local and session storage
+without reading page content or collecting browsing history.
 
 **Restoration risk:** [Chromium’s zoom controller](https://github.com/chromium/chromium/blob/main/components/zoom/zoom_controller.cc#L321-L345)
 can save the current temporary value when returning to per-origin zoom on a

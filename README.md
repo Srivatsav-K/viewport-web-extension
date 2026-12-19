@@ -43,6 +43,11 @@ tab switches, section links and other changes within the document. Reloading
 or opening a different document reapplies the active preset. Select the
 active preset again to clear temporary zoom in all managed tabs.
 
+**Why does a second zoom popup appear?** Chrome may briefly show its own
+zoom controls with Viewport's icon when a preset changes page zoom. The icon
+identifies which extension made the change. Chrome controls this popup;
+Viewport cannot hide it. It dismisses automatically.
+
 ## Update or remove Viewport
 
 **Choose Off first** so Viewport can restore saved site zoom before Chrome
@@ -57,25 +62,26 @@ If you reloaded Viewport with a preset active, existing tabs may report
 **conflicting zoom settings**. Chrome can keep the tab's zoom while clearing
 Viewport's record of managing it. To recover without refreshing pages:
 
-1. Select your desired preset and click **Recover tabs…**.
-2. Review the number of tabs across all regular windows. Chrome cannot tell
-   Viewport which extension set their zoom. **Confirm recovery** applies the
-   active preset to those tabs and may override another extension's zoom.
-3. Choose **Cancel** instead if you want to leave those settings alone.
-   You can refresh individual pages to reapply the preset as they load.
+1. Keep your active preset or select the one you want. Click **Recover tabs…**.
+2. Review the percentage and number of tabs across all regular windows.
+   Chrome cannot tell Viewport which extension set their zoom.
+3. Choose **Confirm recovery** to apply the preset, or **Cancel** to leave
+   the tabs alone. Recovery may override another extension's zoom. You can
+   also refresh individual pages to reapply the preset as they load.
 
 Recovery only includes fully loaded tabs with automatic per-tab zoom outside
-Viewport's control. It skips managed tabs, including those with temporary zoom. **Off** restores
-saved site zoom in recovered tabs.
+Viewport's control. It skips managed tabs, including those with temporary
+zoom. The popup reports how many tabs were recovered. **Off** restores saved
+site zoom in recovered tabs.
 
 ## Privacy and permissions
 
 Only `storage` is requested. Presets and selection stay in local storage for
 this Chrome profile. Session storage holds tab IDs across service worker
 restarts. Viewport uses Chrome's native zoom controls without reading page
-contents or URLs. Viewport skips Incognito, protected pages and tabs with
-conflicting zoom controls. A regular tab can become eligible again when it
-loads another page.
+contents or URLs. Viewport skips Incognito and protected pages. Ordinary
+preset changes skip conflicting zoom controls. A regular tab can become
+eligible again when it loads another page.
 
 ## Developer checks (optional)
 
@@ -95,9 +101,10 @@ with Monitor, Off, and a custom Reading preset at 115%. A local HTTP server serv
 distinct hosts (`localhost` and `127.0.0.1`). The tests verify the service
 worker, use the popup document for global selections and the real toolbar
 popup for rapid switching and current-tab feedback, and check tab zoom and Chrome's Zoom levels list
-independently.
+independently. The [recovery checks](.scratch/page-zoom-presets/issues/05-tab-recovery.md)
+include reloading Viewport from `chrome://extensions` with a preset active.
 
-To repeat the restoration and browsing checks with installed Google Chrome:
+To repeat the suite with installed Google Chrome:
 
 ```sh
 GOOGLE_CHROME=1 npm test -- --output=test-results-google
