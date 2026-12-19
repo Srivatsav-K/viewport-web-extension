@@ -1,5 +1,18 @@
 import { selection } from './presets.js';
-import { applyToOpenTabs, forgetTab } from './zoom.js';
+import { applyToOpenTabs, applyToTab, forgetTab } from './zoom.js';
+
+chrome.tabs.onUpdated.addListener(async (_id, change, tab) => {
+  if (change.status !== 'loading') return;
+  try {
+    await navigator.locks.request('selection', async () => {
+      const { presets, active } = await selection();
+      const preset = presets.find(item => item.id === active);
+      if (preset) await applyToTab(tab, preset.percent, 'load');
+    });
+  } catch (error) {
+    console.error('Could not apply preset on page load', error);
+  }
+});
 
 chrome.runtime.onInstalled.addListener(async () => {
   try {
